@@ -100,6 +100,8 @@ goto :parse_args
 
 if "%CHECK_ONLY%"=="1" (
     call :report_size
+    call :verify_menu_manifest
+    call :verify_hover_grammar
     goto :finish
 )
 
@@ -164,6 +166,7 @@ echo.
 call :report_size
 call :verify
 call :verify_menu_manifest
+call :verify_hover_grammar
 
 :finish
 echo.
@@ -306,6 +309,13 @@ rem appears. This step is NOT fatal - the server itself is fine - but it says
 rem so loudly, because the symptom is "the menu did not change" with nothing
 rem in any log.
 echo   menu manifest:
+rem The check runs the published server, so without it there is nothing to ask.
+rem Skipping (rather than reporting "out of date") keeps --check honest when
+rem nothing has been published yet.
+if not exist "%SERVER_EXE%" (
+    echo   skipped ^(no server published yet^)
+    goto :eof
+)
 dotnet "%SERVER_EXE%" --check-hierarchy-menu-manifest "%EXT_DIR%\package.json" >nul 2>nul
 if "%ERRORLEVEL%"=="0" (
     echo   [ok] package.json matches the C# menu catalog
@@ -314,5 +324,26 @@ if "%ERRORLEVEL%"=="0" (
     echo          in VS Code until it is regenerated:
     echo            cd RtlEditorVscodeExtension
     echo            npm run generate-menu
+)
+goto :eof
+
+:verify_hover_grammar
+rem Same class of failure as the menu manifest: the hover code-block colours
+rem live in syntaxes/systemverilog.tmLanguage.json, which is generated from the
+rem C# palette. A stale copy shows hover code blocks in the previous colours and
+rem nothing reports it. Also NOT fatal (the server itself is fine).
+echo   hover grammar:
+if not exist "%SERVER_EXE%" (
+    echo   skipped ^(no server published yet^)
+    goto :eof
+)
+dotnet "%SERVER_EXE%" --check-hover-grammar "%EXT_DIR%" >nul 2>nul
+if "%ERRORLEVEL%"=="0" (
+    echo   [ok] syntaxes/systemverilog.tmLanguage.json matches the C# palette
+) else (
+    echo   [warn] the hover grammar is out of date. Hover code blocks will keep
+    echo          the previous colours until it is regenerated:
+    echo            cd RtlEditorVscodeExtension
+    echo            npm run generate-hover-grammar
 )
 goto :eof
