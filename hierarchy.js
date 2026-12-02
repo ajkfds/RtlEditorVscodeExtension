@@ -68,27 +68,29 @@ const GENERATED_HIERARCHY_MENU_IDS = [
 //
 //   folder                     #556992  (editor Global.Color_Folder)
 //   project                    #925555  (editor Global.Color_Project)
-//   module                     #4EC9B0  (teal, like a module declaration)
-//   interface                  #569CD6  (blue, like the interface keyword)
 //   package                    #C8A2E0  (violet)
 //   header                     #D7BA7D  (gold, include header)
 //   systemverilog-document     #3FA08F  (deep teal)
 //   verilog-document           #4A8FC0  (deep blue)
 //   verilog-header-document    #D7BA7D  (gold)
 //
-// The server sends a stable icon *name* ("folder" / "project" / "module" /
-// "interface" / "package" / "header" / "systemverilog-document" /
-// "verilog-document" / "verilog-header-document"); the client maps it onto the
-// two files. An unknown name falls back to a codicon so a new server-side kind
-// still renders something.
+// The server sends a stable icon *name* ("folder" / "project" / "package" /
+// "header" / "systemverilog-document" / "verilog-document" /
+// "verilog-header-document"); the client maps it onto the two files. An
+// unknown name falls back to a codicon so a new server-side kind still renders
+// something.
+//
+// A module / interface instance is NOT listed separately: the editor's
+// NavigatePanel draws an instance with the icon of the file that declares the
+// instantiated block (VerilogModuleInstanceNode / InterfaceInstanceNode call
+// VerilogFileNode.GetIcon), so the server sends a document icon name for
+// instances too and the tree matches the desktop one.
 const ICON_NAMES = new Set([
     // a workspace directory (editor: FolderNode -> Assets/Icons/folder.svg)
     'folder',
     // a workspace root when several folders are open (editor: ProjectNode ->
     // Assets/Icons/home.svg, drawn in Color_Project)
     'project',
-    'module',
-    'interface',
     'package',
     'header',
     'systemverilog-document',
@@ -110,7 +112,11 @@ const NO_BADGE_ICONS = new Set(['folder', 'project']);
 const BADGEABLE_ICONS = new Set(
     [...ICON_NAMES].filter((name) => !NO_BADGE_ICONS.has(name)));
 
-// codicon fallbacks for names the client does not ship an SVG for
+// codicon fallbacks for names the client does not ship an SVG for.
+//
+// "module" / "interface" are no longer sent by the server (an instance uses
+// the declaring file's document icon), but an older bundled server may still
+// report them, so they keep a codicon rather than rendering nothing.
 const ICON_FALLBACKS = {
     folder: 'folder',
     project: 'home',
