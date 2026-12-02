@@ -486,7 +486,8 @@ Open `RtlEditor2.code-workspace` in VS Code and press `F5`, choosing
 1. **Launch: SystemVerilog Language Server (C#)** — the server under the C#
    debugger (breakpoints in the server work). It listens on
    `127.0.0.1:9250` (`--port 9250`).
-2. **Run Extension** — the Extension Development Host (TS/JS side).
+2. **Run Extension (connect to C# debug server)** — the Extension Development
+   Host (TS/JS side), which connects to that server instead of spawning one.
 
 The two talk over TCP instead of stdio: the launch configuration sets
 `SVLSP_SERVER_PORT=9250` in the extension host's environment, and
@@ -500,12 +501,32 @@ folder directly and pressing `F5` works too. There, **Run Extension** spawns
 the server as usual and **Run Extension (connect to C# debug server)** is the
 TCP variant used by the compound.
 
+`<repo root>/.vscode/launch.json` holds the same set for opening the repository
+**folder** (rather than the `.code-workspace` file); VS Code only reads a
+`.code-workspace`'s `launch` block when the workspace file itself is opened.
+
 Notes:
 
-- The server is built first by the `build-server` task
-  (`dotnet build SystemVerilogLanguageServer/SystemVerilogLanguageServer.csproj`).
-- The extension retries the TCP connection for 30 seconds, so the launch order
-  between the two configurations does not matter.
+- Run the `build-server` task (`Ctrl+Shift+B`,
+  `dotnet build SystemVerilogLanguageServer/SystemVerilogLanguageServer.csproj`)
+  before the session. It is deliberately **not** a `preLaunchTask`: a failing
+  build (DLL locked by a running server / lingering testhost) would abort the
+  whole compound launch, and the extension host then dies with exit code 134
+  before any extension code runs.
+- The extension retries the TCP connection for **4 seconds** and then falls back
+  to spawning the bundled server. A fallback means the C# session is not used,
+  so C# breakpoints will not bind - which is why the server is listed first in
+  the compound.
+- **Run Extension** (without `SVLSP_SERVER_PORT`) never reaches the Debug build
+  of the server: it spawns the published copy under `server/`. Use the compound
+  (or **Run Extension (connect to C# debug server)** together with the C# launch)
+  to debug C#.
+- `F5` runs the **last used** configuration without showing the picker. Choose
+  the compound once from the dropdown at the top of the Run and Debug view
+  (`Ctrl+Shift+D`); afterwards `F5` keeps using it.
+- The C# configurations use `type: "coreclr"`, which requires a C# debugger
+  extension (`ms-dotnettools.csharp`, recommended via
+  `.vscode/extensions.json`).
 - `Developer: Reload Window` in the Extension Development Host reconnects to
   the same server (the server accepts connections in a loop).
 - In a `.code-workspace` file the plain `${workspaceFolder}` variable cannot be
