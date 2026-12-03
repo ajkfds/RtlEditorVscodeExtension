@@ -32,12 +32,17 @@
             "internalConsoleOptions": "openOnSessionStart"
         },
         {
-            // Debugs the extension host AND connects to a language server that
-            // is already listening on 127.0.0.1:9250 instead of spawning it.
-            // Use this together with "Launch: SystemVerilog Language Server
-            // (C#)" (or the "Extension + Language Server" compound) so
-            // breakpoints in the C# server are hit.
-            "name": "Run Extension (connect to C# debug server)",
+            // HALF OF A PAIR - do not start this on its own.
+            //
+            // This configuration only CONNECTS to a language server that the C#
+            // debugger has already launched (SVLSP_SERVER_PORT). It does not
+            // start one. Run it alone and the extension waits 4s, then spawns
+            // the PUBLISHED server under server/, so C# breakpoints never bind -
+            // which looks like "JS debugs, C# does not".
+            //
+            // Use the "Extension + Language Server" compound, which starts
+            // "Launch: SystemVerilog Language Server (C#)" first.
+            "name": "Run Extension (connect to C# debug server) [compound only]",
             "type": "extensionHost",
             "request": "launch",
             "args": [
@@ -93,8 +98,9 @@
         {
             // One F5 starts both sides. The server is listed first so it is
             // already listening when the extension host connects (the
-            // extension also retries for 10s and then spawns the server
-            // itself, so the order is not critical).
+            // extension retries for 4s and then spawns the server itself, so
+            // the order is not critical - but a fallback means the C# session
+            // is NOT used, i.e. no C# breakpoints).
             //
             // stopAll MUST stay false. With true, a failure of the C# server
             // session (a failing preLaunchTask, a port already in use, the
@@ -105,7 +111,7 @@
             "name": "Extension + Language Server",
             "configurations": [
                 "Launch: SystemVerilog Language Server (C#)",
-                "Run Extension (connect to C# debug server)"
+                "Run Extension (connect to C# debug server) [compound only]"
             ],
             "stopAll": false
         }

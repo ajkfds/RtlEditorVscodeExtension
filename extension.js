@@ -373,6 +373,46 @@ function inferRootFromOpenDocuments() {
     return null;
 }
 
+/**
+ * The Debug build of the server, used when the debug transport could not
+ * connect.
+ *
+ * <para>
+ * The usual cause is starting "Run Extension (connect to C# debug server)
+ * [compound only]" on its own: nothing launched the server, so the extension
+ * falls back to spawning. Spawning the PUBLISHED copy under server/ then looks
+ * like it works while silently ignoring every C# change and never binding a
+ * breakpoint, because a publish is not the build the debugger knows about.
+ * Preferring bin/Debug makes the fallback run the source the user is editing.
+ * </para>
+ *
+ * Returns null when no Debug build exists (a packaged .vsix, a fresh clone).
+ */
+function resolveDebugServerCommand(context) {
+    const fs = require('fs');
+    const root = context ? context.extensionUri : null;
+    if (!root) return null;
+
+    const candidates = [
+        // <repo>/SystemVerilogLanguageServer/bin/Debug/net10.0/...
+        vscode.Uri.joinPath(root, '..', 'SystemVerilogLanguageServer', 'bin', 'Debug', 'net10.0',
+            'SystemVerilogLanguageServer.exe').fsPath,
+        vscode.Uri.joinPath(root, '..', 'SystemVerilogLanguageServer', 'bin', 'Debug', 'net10.0',
+            'SystemVerilogLanguageServer.dll').fsPath,
+        // a BaseOutputPath override, e.g. obj/tmpbuild (used when bin/ is locked)
+        vscode.Uri.joinPath(root, '..', 'SystemVerilogLanguageServer', 'obj', 'tmpbuild', 'Debug', 'net10.0',
+            'SystemVerilogLanguageServer.exe').fsPath,
+    ];
+    for (const candidate of candidates) {
+        if (!fs.existsSync(candidate)) continue;
+        // A .dll has to be run through the host; an .exe can be spawned directly.
+        return candidate.toLowerCase().endsWith('.dll')
+            ? { command: 'dotnet', args: [candidate] }
+            : { command: candidate, args: [] };
+    }
+    return null;
+}
+
 function resolveServerCommand(context) {
     const config = vscode.workspace.getConfiguration('systemverilogLsp');
     let serverPath = config.get('serverPath', '');
@@ -610,8 +650,10 @@ function ensureServerExecutable(command) {
  *                  (missing binary, permission), so the pending initialize is
  *                  rejected instead of hanging forever.
  */
-function createSpawnedClient() {
-    const server = resolveServerCommand(getContext());
+function createSpawnedClient(preferDebugBuild) {
+    const server = preferDebugBuild
+        ? resolveDebugServerCommand(getContext()) ?? resolveServerCommand(getContext())
+        : resolveServerCommand(getContext());
     if (!server) {
         return {
             client: null,
@@ -660,7 +702,22 @@ async function createClient() {
             // Not fatal: fall back to spawning the server so a plain
             // "Run Extension" (without the C# launch) keeps working.
             logLine('debug transport unavailable, falling back to spawning the server: ' + err.message);
-            return createSpawnedClient();
+            // Say it out loud. Falling back silently is what made "C# is not
+            // debuggable" so hard to diagnose: the extension worked, so nothing
+            // looked wrong, while the server in use was the published DLL under
+            // server/ - never the Debug build, so no C# breakpoint could bind.
+            // The usual cause is starting "Run Extension (connect to C# debug
+            // server)" on its own: that configuration only CONNECTS, it does not
+            // launch the server. Use the "Extension + Language Server" compound.
+            const shown = vscode.window.showWarningMessage(
+                'SystemVerilog LSP: the C# debug server on 127.0.0.1:' + debugPort +
+                ' did not answer, so the bundled server was started instead. ' +
+                'C# breakpoints will NOT bind. Start the "Extension + Language Server" ' +
+                'compound (or "Launch: SystemVerilog Language Server (C#)" first).');
+            if (shown && typeof shown.catch === 'function') shown.catch(() => { /* host closing */ });
+            // Prefer the Debug build so the fallback runs the source being
+            // edited (and so a breakpoint can bind if the user attaches later).
+            return createSpawnedClient(true);
         }
         const transport = {
             onData: (cb) => socket.on('data', cb),

@@ -486,8 +486,23 @@ Open `RtlEditor2.code-workspace` in VS Code and press `F5`, choosing
 1. **Launch: SystemVerilog Language Server (C#)** — the server under the C#
    debugger (breakpoints in the server work). It listens on
    `127.0.0.1:9250` (`--port 9250`).
-2. **Run Extension (connect to C# debug server)** — the Extension Development
-   Host (TS/JS side), which connects to that server instead of spawning one.
+2. **Run Extension (connect to C# debug server) [compound only]** — the
+   Extension Development Host (TS/JS side), which connects to that server
+   instead of spawning one.
+
+**The second configuration only CONNECTS — it does not start the server.**
+Running it on its own is the usual cause of "the JS side debugs but C# does
+not": the extension waits 4 seconds, logs
+
+```
+debug transport unavailable, falling back to spawning the server: ...
+could not connect to the debug server on 127.0.0.1:9250
+```
+
+and then spawns the **published** server under `server/`. That is not the Debug
+build, so no C# breakpoint can bind. Use the compound (or start
+**Launch: SystemVerilog Language Server (C#)** first); the name carries the
+`[compound only]` suffix so the dropdown makes this obvious.
 
 The two talk over TCP instead of stdio: the launch configuration sets
 `SVLSP_SERVER_PORT=9250` in the extension host's environment, and
@@ -498,8 +513,8 @@ spawning it. Without that variable the extension spawns the server as usual
 The same configurations (and the compound) are also defined in
 `vscode-extension/.vscode/launch.json`, so opening the `vscode-extension`
 folder directly and pressing `F5` works too. There, **Run Extension** spawns
-the server as usual and **Run Extension (connect to C# debug server)** is the
-TCP variant used by the compound.
+the server as usual and **Run Extension (connect to C# debug server)
+[compound only]** is the TCP variant used by the compound.
 
 `<repo root>/.vscode/launch.json` holds the same set for opening the repository
 **folder** (rather than the `.code-workspace` file); VS Code only reads a
@@ -519,8 +534,7 @@ Notes:
   the compound.
 - **Run Extension** (without `SVLSP_SERVER_PORT`) never reaches the Debug build
   of the server: it spawns the published copy under `server/`. Use the compound
-  (or **Run Extension (connect to C# debug server)** together with the C# launch)
-  to debug C#.
+  (or the connect half together with the C# launch) to debug C#.
 - `F5` runs the **last used** configuration without showing the picker. Choose
   the compound once from the dropdown at the top of the Run and Debug view
   (`Ctrl+Shift+D`); afterwards `F5` keeps using it.
