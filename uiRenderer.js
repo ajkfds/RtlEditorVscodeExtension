@@ -2,7 +2,7 @@
 
 // The renderer script injected into a webview for a server-described form.
 //
-// Extracted so both webviews share one implementation:
+// Shared by both webviews:
 //   - uiView.js      (a panel opened by a command, e.g. auto-connect)
 //   - messageView.js (the Auxiliary Bar pane)
 //
@@ -14,10 +14,6 @@
 // Vocabulary (must match SystemVerilogCore.Ui):
 //   stack { horizontal, gap, children } / text { text, kind } /
 //   button { label, enabled, onClick } / divider { }
-//
-// `mode` selects how the host and the script talk:
-//   'panel'  - the script posts { type: 'uiEvent', ... } to the extension host
-//   'view'   - same, used by the webview view provider
 
 /**
  * Builds the <script> body that renders a UI tree.
@@ -72,10 +68,15 @@ function buildRendererScript(options) {
         if (node.style === 'primary') el.classList.add('primary');
         if (node.tooltip) el.title = node.tooltip;
         applyCommon(el, node);
+        // The click must not bubble to the row underneath (a row is clickable
+        // too), and focus must return to <body>: <body> owns the keyboard model,
+        // so Enter / Space would otherwise re-activate the focused button
+        // instead of reaching the server.
         el.addEventListener('click', (event) => {
           event.preventDefault();
           event.stopPropagation();
           fire(node, 'click');
+          document.body.focus();
         });
         return el;
       }
@@ -110,12 +111,17 @@ function buildRendererScript(options) {
     if (node.style === 'muted') el.classList.add('muted');
     if (node.style === 'selected') el.classList.add('selected', 'row');
     if (node.state) el.classList.add('state-' + node.state);
+
     // A stack can be a clickable row (the server marks it with onClick).
+    //
+    // 'click' (not 'mousedown'): mousedown fired first, the server re-rendered
+    // the tree, and the button element the user was pressing was destroyed
+    // before its click could fire - so clicking "accept" only ever selected the
+    // row. The button's own handler stops propagation, so a click on it never
+    // also selects the row.
     if (node.onClick && node.type === 'stack') {
       el.style.cursor = 'pointer';
-      el.addEventListener('mousedown', (event) => {
-        // mousedown (not click) and preventDefault so focus stays on <body>
-        // and the arrow keys keep working after a mouse click.
+      el.addEventListener('click', (event) => {
         event.preventDefault();
         fire(node, 'click');
         document.body.focus();
