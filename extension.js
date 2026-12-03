@@ -279,6 +279,13 @@ class RawLspClient {
     }
 
     request(method, params, timeoutMs) {
+        // A request on a closed transport can never be answered, and the
+        // transport is not going to emit another 'exit' (it already did), so
+        // the promise would hang until the timeout - or forever when the caller
+        // passed none. Fail immediately so ensureClient() can reconnect.
+        if (this.closed) {
+            return Promise.reject(new Error('server connection is closed: ' + method));
+        }
         const id = this.nextId++;
         return new Promise((resolve, reject) => {
             this.pending.set(id, { resolve, reject });
@@ -454,10 +461,27 @@ let hierarchyProviderRef = null;
 // set by activate(); the Message view (Auxiliary Bar) mirrors the diagnostics
 // the server publishes, so it is fed from the publishDiagnostics handler.
 let messageViewProviderRef = null;
+// Last connection failure reported to the log. The RTL Hierarchy asks for the
+// children of every expanded node, so one unreachable server produced dozens of
+// identical stack traces and the first one (the only useful one) scrolled away.
+// Cleared on the next successful call.
+let lastReportedClientError = null;
 
 function withClient(fn) {
-    return ensureClient().then(fn, (err) => {
-        logLine('ERROR: ' + (err && err.stack ? err.stack : err.message));
+    return ensureClient().then((c) => {
+        // A successful call clears the memo, so the next outage is reported
+        // again (the memo only suppresses the flood of identical failures).
+        lastReportedClientError = null;
+        return fn(c);
+    }, (err) => {
+        // Report a given failure ONCE. The RTL Hierarchy calls getChildren per
+        // node, so an unreachable server used to print the same stack dozens of
+        // times and buried the first (only useful) occurrence.
+        const key = String(err && err.message ? err.message : err);
+        if (key !== lastReportedClientError) {
+            lastReportedClientError = key;
+            logLine('ERROR: ' + (err && err.stack ? err.stack : err.message));
+        }
         // Never let the error report itself throw: this runs inside a promise
         // rejection handler, and an unguarded throw here would surface as an
         // unhandledRejection (and, while the host is closing, as a crash).
@@ -659,6 +683,18 @@ async function createClient() {
 }
 
 function ensureClient() {
+    // A client whose transport has closed can never answer again, yet
+    // initPromise is already resolved, so without this the extension kept
+    // handing out the dead client: every request then waited for its timeout
+    // (or forever) and the UI showed "no response". This happened after a
+    // Reload Window reconnected to the same TCP server while the old socket
+    // was still registered (see the "server exited (code socket closed)" log
+    // lines). Forget it so the next call reconnects.
+    if (client && client.closed) {
+        logLine('client transport is closed; reconnecting');
+        client = null;
+        initPromise = null;
+    }
     if (initPromise) return initPromise;
     if (client) return Promise.resolve(client);
 
