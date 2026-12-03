@@ -146,13 +146,28 @@ async function showUiForm(deps, options) {
     });
 }
 
-/** Applies server-produced edits through a WorkspaceEdit. */
+/**
+ * Applies server-produced edits through a WorkspaceEdit.
+ *
+ * Every edit must carry an LSP range. An edit without one is skipped instead of
+ * being applied to Range(0, 0, 0, 0): that silently inserts the text at the top
+ * of the file and looks like the form did nothing (which is exactly how a
+ * protocol mismatch between the server's offsets and the client's positions
+ * surfaced).
+ */
 async function applyTextEdits(uri, edits) {
     const workspaceEdit = new vscode.WorkspaceEdit();
+    let applied = 0;
     for (const edit of edits) {
+        if (!edit || !edit.range) continue;
         workspaceEdit.replace(uri, toRange(edit.range), edit.newText);
+        applied++;
     }
-    await vscode.workspace.applyEdit(workspaceEdit);
+    if (applied === 0) {
+        throw new Error('the server returned no usable edit range');
+    }
+    const ok = await vscode.workspace.applyEdit(workspaceEdit);
+    if (!ok) throw new Error('the workspace rejected the edit');
 }
 
 /** Opens a document and scrolls to the requested position. */
@@ -176,9 +191,12 @@ function showMessage(text, severity) {
     }
 }
 
-/** Converts an LSP range to a vscode.Range. */
+/**
+ * Converts an LSP range to a vscode.Range. Callers must check for a missing
+ * range first: defaulting to Range(0, 0, 0, 0) hides protocol mismatches by
+ * inserting text at the top of the file.
+ */
 function toRange(range) {
-    if (!range) return new vscode.Range(0, 0, 0, 0);
     return new vscode.Range(
         range.start.line, range.start.character,
         range.end.line, range.end.character
