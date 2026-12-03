@@ -46,7 +46,7 @@
       }
     ],
     "viewsContainers": {
-      "auxiliarybar": [
+      "secondarySidebar": [
         {
           "id": "systemverilogLsp-messagesContainer",
           "title": "SystemVerilog Messages",

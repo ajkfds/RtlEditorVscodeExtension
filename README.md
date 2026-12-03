@@ -372,9 +372,19 @@ manifest; nested rows appear prefixed with their submenu label
 
 ## Messages pane
 
-The **SystemVerilog Messages** view lives in the Auxiliary Bar (the secondary
-side bar on the right-hand side of the window), so the parse messages stay
+The **SystemVerilog Messages** view lives in the Secondary Side Bar (the
+Auxiliary Bar on the right-hand side of the window), so the parse messages stay
 visible next to the editor - the same role as RtlEditor2's MessageView.
+
+> **Note on the contribution key.** VS Code's manifest key for that location is
+> `viewsContainers.secondarySidebar`. The internal part id is still
+> `workbench.parts.auxiliarybar`, so older docs and code say "auxiliarybar", but
+> the manifest key of that name is **not** accepted: the schema declares
+> `additionalProperties: false` and the parser's switch only handles
+> `activitybar` / `panel` / `secondarySidebar`. A wrong key is dropped silently
+> and the view falls back to the Explorer with
+> `View container '...' does not exist and all views registered to it will be
+> added to 'Explorer'.`
 
 - Each entry shows a severity icon (error / warning / info / hint), the line
   number and the message text, sorted by file and position with errors first.
