@@ -86,8 +86,11 @@ async function showUiForm(deps, options) {
     const closeSession = () => {
         if (disposed) return;
         disposed = true;
+        // RawLspClient exposes `send` for notifications (there is no `notify`:
+        // calling it threw a TypeError and surfaced as "opening the form
+        // failed", because the session was created before this ran).
         deps.ensureClient()
-            .then(client => client.notify('rtl/ui/close', { panelId }))
+            .then(client => client.send('rtl/ui/close', { panelId }))
             .catch(() => { /* the server may already be gone */ });
     };
     panel.onDidDispose(closeSession);

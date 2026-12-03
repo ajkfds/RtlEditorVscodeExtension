@@ -114,7 +114,7 @@ class MessageViewProvider {
         if (generation !== this.refreshGeneration) {
             if (opened && opened.panelId) {
                 this.ensureClient()
-                    .then(client => client.notify('rtl/ui/close', { panelId: opened.panelId }))
+                    .then(client => client.send('rtl/ui/close', { panelId: opened.panelId }))
                     .catch(() => { /* ignore */ });
             }
             return;
@@ -183,7 +183,7 @@ class MessageViewProvider {
     closeSession(panelId) {
         if (!panelId || !this.ensureClient) return;
         this.ensureClient()
-            .then(client => client.notify('rtl/ui/close', { panelId }))
+            .then(client => client.send('rtl/ui/close', { panelId }))
             .catch(() => { /* ignore */ });
     }
 }
