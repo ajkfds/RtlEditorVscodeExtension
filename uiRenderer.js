@@ -1,0 +1,239 @@
+'use strict';
+
+// The renderer script injected into a webview for a server-described form.
+//
+// Extracted so both webviews share one implementation:
+//   - uiView.js      (a panel opened by a command, e.g. auto-connect)
+//   - messageView.js (the Auxiliary Bar pane)
+//
+// The script is pure mapping: node -> DOM. It decides nothing about what a node
+// means; every interaction goes back to the server as `{ nodeId, kind, ... }`.
+// It builds DOM with createElement / textContent (never innerHTML), so a port
+// name or a parser message can never inject markup.
+//
+// Vocabulary (must match SystemVerilogCore.Ui):
+//   stack { horizontal, gap, children } / text { text, kind } /
+//   button { label, enabled, onClick } / divider { }
+//
+// `mode` selects how the host and the script talk:
+//   'panel'  - the script posts { type: 'uiEvent', ... } to the extension host
+//   'view'   - same, used by the webview view provider
+
+/**
+ * Builds the <script> body that renders a UI tree.
+ *
+ * @param {object} options
+ * @param {string} options.nonce CSP nonce for the inline script
+ * @param {any} options.tree initial tree (embedded so the first paint needs no
+ *   round trip)
+ * @param {string[]} [options.handledKeys] keys forwarded to the server; defaults
+ *   to the auto-connect keyboard model
+ * @returns {string} the script source (without the <script> tag)
+ */
+function buildRendererScript(options) {
+    const treeJson = JSON.stringify(options.tree || null).replace(/</g, '\\u003c');
+    const handled = options.handledKeys || [
+        'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape', ' ',
+    ];
+    const handledJson = JSON.stringify(handled);
+
+    return `
+  const vscode = acquireVsCodeApi();
+  let TREE = ${treeJson};
+
+  // ---- rendering ---------------------------------------------------
+  // Pure mapping: node -> DOM. No decision about what a node *means*.
+  function renderNode(node) {
+    if (!node || typeof node !== 'object') return null;
+
+    switch (node.type) {
+      case 'stack': {
+        const el = document.createElement('div');
+        el.className = 'stack' + (node.horizontal ? ' horizontal' : '');
+        if (node.gap) el.style.gap = node.gap + 'px';
+        applyCommon(el, node);
+        for (const child of node.children || []) {
+          const childEl = renderNode(child);
+          if (childEl) el.appendChild(childEl);
+        }
+        return el;
+      }
+      case 'text': {
+        const el = document.createElement('span');
+        el.className = 'text' + kindClass(node.kind);
+        el.textContent = node.text == null ? '' : String(node.text);
+        applyCommon(el, node);
+        return el;
+      }
+      case 'button': {
+        const el = document.createElement('button');
+        el.textContent = node.label == null ? '' : String(node.label);
+        el.disabled = node.enabled === false;
+        if (node.style === 'primary') el.classList.add('primary');
+        if (node.tooltip) el.title = node.tooltip;
+        applyCommon(el, node);
+        el.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          fire(node, 'click');
+        });
+        return el;
+      }
+      case 'divider':
+        return document.createElement('hr');
+      default: {
+        // Unknown node type: show its text if it has one, so a newer server
+        // does not render an empty panel on an older client.
+        if (node.text == null) return null;
+        const el = document.createElement('span');
+        el.className = 'text';
+        el.textContent = String(node.text);
+        return el;
+      }
+    }
+  }
+
+  function kindClass(kind) {
+    switch (kind) {
+      case 'muted': return ' muted';
+      case 'monospace': return ' monospace';
+      case 'error': return ' error';
+      case 'success': return ' success';
+      case 'warning': return ' warning';
+      default: return '';
+    }
+  }
+
+  function applyCommon(el, node) {
+    if (node.id) el.setAttribute('data-node-id', node.id);
+    if (node.tooltip && !el.title) el.title = node.tooltip;
+    if (node.style === 'muted') el.classList.add('muted');
+    if (node.style === 'selected') el.classList.add('selected', 'row');
+    if (node.state) el.classList.add('state-' + node.state);
+    // A stack can be a clickable row (the server marks it with onClick).
+    if (node.onClick && node.type === 'stack') {
+      el.style.cursor = 'pointer';
+      el.addEventListener('mousedown', (event) => {
+        // mousedown (not click) and preventDefault so focus stays on <body>
+        // and the arrow keys keep working after a mouse click.
+        event.preventDefault();
+        fire(node, 'click');
+        document.body.focus();
+      });
+    }
+  }
+
+  function render() {
+    const root = document.getElementById('root');
+    while (root.firstChild) root.removeChild(root.firstChild);
+    const el = renderNode(TREE);
+    if (el) root.appendChild(el);
+  }
+
+  // ---- events ------------------------------------------------------
+  function fire(node, kind, extra) {
+    const message = {
+      type: 'uiEvent',
+      nodeId: (node && node.onClick) || (node && node.id) || null,
+      kind,
+    };
+    if (extra) Object.assign(message, extra);
+    vscode.postMessage(message);
+  }
+
+  // Every key goes to the server: the keyboard model is the controller's, so
+  // every host behaves the same and the rules live in one place.
+  const HANDLED_KEYS = ${handledJson};
+  document.addEventListener('keydown', function (event) {
+    if (HANDLED_KEYS.indexOf(event.key) < 0) return;
+    event.preventDefault();
+    vscode.postMessage({ type: 'uiEvent', nodeId: 'root', kind: 'key', key: event.key });
+  });
+
+  window.addEventListener('message', function (event) {
+    const message = event.data;
+    if (!message || message.type !== 'render') return;
+    TREE = message.tree;
+    render();
+  });
+
+  render();
+  document.body.focus();
+`;
+}
+
+/**
+ * The stylesheet shared by the webviews. Semantic tokens map to VS Code theme
+ * variables here, so the server never sends colours.
+ */
+const RENDERER_CSS = `
+  body {
+    font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size);
+    color: var(--vscode-foreground);
+    padding: 8px;
+    outline: none;
+  }
+  .stack { display: flex; flex-direction: column; }
+  .stack.horizontal { flex-direction: row; align-items: center; }
+  .text { white-space: pre-wrap; }
+  .text.muted { opacity: 0.7; }
+  .text.monospace { font-family: var(--vscode-editor-font-family); white-space: nowrap; }
+  .text.error { color: var(--vscode-errorForeground); }
+  .text.success { color: var(--vscode-charts-green, #89d185); }
+  .text.warning { color: var(--vscode-editorWarning-foreground); }
+  .row { padding: 2px 6px; }
+  .row.selected {
+    background: var(--vscode-list-inactiveSelectionBackground);
+    box-shadow: inset 2px 0 0 var(--vscode-focusBorder);
+  }
+  .state-accepted { color: var(--vscode-charts-green, #89d185); }
+  .state-kept { opacity: 0.6; }
+  .state-rejected { color: var(--vscode-charts-red, #f14c4c); }
+  .state-empty { opacity: 0.5; }
+  button {
+    font-size: 0.9em;
+    line-height: 1.5;
+    padding: 2px 8px;
+    border: 1px solid transparent;
+    background: var(--vscode-button-secondaryBackground);
+    color: var(--vscode-button-secondaryForeground);
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
+  button.primary {
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+  }
+  button.primary:hover:not(:disabled) { opacity: 0.9; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  hr { border: none; border-top: 1px solid var(--vscode-panel-border); margin: 6px 0; }
+`;
+
+/**
+ * Wraps the renderer in a complete document.
+ *
+ * @param {object} options
+ * @param {string} options.nonce
+ * @param {any} options.tree
+ * @param {string[]} [options.handledKeys]
+ * @param {string} [options.extraCss]
+ */
+function buildDocument(options) {
+    const script = buildRendererScript(options);
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${options.nonce}';">
+<style>${RENDERER_CSS}${options.extraCss || ''}</style>
+</head>
+<body tabindex="0">
+<div id="root"></div>
+<script nonce="${options.nonce}">${script}</script>
+</body>
+</html>`;
+}
+
+module.exports = { buildDocument, buildRendererScript, RENDERER_CSS };

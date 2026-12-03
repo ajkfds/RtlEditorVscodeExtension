@@ -31,14 +31,15 @@ try {
     messageViewLoadError = err;
 }
 
-// Auto-connect form (webview). Loaded defensively for the same reason as the
-// message view: a broken module must not disable the whole extension.
-let autoConnectView = null;
-let autoConnectLoadError = null;
+// Server-described forms (`rtl/ui/*`). This is the generic renderer: the server
+// sends a UI tree, this module paints it and forwards interactions. Loaded
+// defensively for the same reason as the message view.
+let uiView = null;
+let uiViewLoadError = null;
 try {
-    autoConnectView = require('./autoConnectView');
+    uiView = require('./uiView');
 } catch (err) {
-    autoConnectLoadError = err;
+    uiViewLoadError = err;
 }
 
 let log = null;
@@ -816,7 +817,9 @@ function wireClient(client, spawnFailed) {
         // Mirror the same diagnostics into the Message view (the editor's
         // MessageView equivalent). The view is a renderer for data the
         // extension already holds, so no extra server protocol is involved.
-        if (messageViewProviderRef) messageViewProviderRef.update(params.uri, diags);
+        // The Messages pane no longer mirrors diagnostics: the server owns the
+        // list (`rtl/ui/open` with kind "messages"), so the pane and the editor
+        // marks can never disagree.
     });
 
     return Promise.race([
@@ -873,7 +876,8 @@ function wireClient(client, spawnFailed) {
                 openedDocs.delete(key);
                 client.send('textDocument/didClose', { textDocument: { uri: key } });
                 getDiagnosticCollection().delete(doc.uri);
-                if (messageViewProviderRef) messageViewProviderRef.remove(key);
+                // The Messages pane rebuilds from the server, so closing a
+                // document needs no per-uri bookkeeping here.
             }
         });
         client.disposables = [openDisposable, changeDisposable, closeDisposable];
@@ -1422,7 +1426,7 @@ function activateCore(context) {
     // the top of this file) the rest of the extension must still activate.
     if (registerMessageView) {
         try {
-            messageViewProviderRef = registerMessageView(context, logLine);
+            messageViewProviderRef = registerMessageView(context, ensureClient, logLine);
         } catch (err) {
             crashLog('registerMessageView', err);
             logLine('Message view disabled: ' + (err && err.message));
@@ -2014,18 +2018,19 @@ function registerToolMenuCommand(context) {
 /**
  * Registers the auto-connect command.
  *
- * The form itself (which signal matches a port) is decided by the server; this
- * only opens the webview and forwards the user's choices back.
+ * The whole form (rows, states, keyboard model, what "accept" means) lives in
+ * the server's AutoConnectFormController; this only asks for the tree and
+ * forwards the user's interactions back through `rtl/ui/event`.
  */
 function registerAutoConnectCommand(context) {
-    if (!autoConnectView) {
-        crashLog('autoConnectView', autoConnectLoadError || new Error('module not loaded'));
-        logLine('auto-connect command NOT registered (autoConnectView.js failed to load)');
+    if (!uiView) {
+        crashLog('uiView', uiViewLoadError || new Error('module not loaded'));
+        logLine('auto-connect command NOT registered (uiView.js failed to load)');
         return;
     }
     context.subscriptions.push(
         vscode.commands.registerCommand('systemverilogLsp.autoConnect', () =>
-            autoConnectView.showAutoConnect({ ensureClient, log: logLine }))
+            uiView.showUiForm({ ensureClient, log: logLine }, { kind: 'autoConnect' }))
     );
     logLine('auto-connect command registered');
 }

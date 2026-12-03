@@ -1,0 +1,193 @@
+'use strict';
+
+// Opens a server-described form (`rtl/ui/*`) in a webview panel.
+//
+// The server owns the UI: it sends a tree of nodes, uiRenderer.js paints it, and
+// every interaction goes back as an event. There is deliberately no domain logic
+// here — no "is this row kept?", no "what does accept mean?", no state machine.
+// Those live in the C# controller (SystemVerilogCore/AutoConnect/
+// AutoConnectFormController), which is what makes the behaviour testable and
+// shared with the desktop editor.
+//
+// Why this exists: the auto-connect form used to be implemented twice — once as
+// an Avalonia window and once as ~300 lines of DOM building plus a state machine
+// in this extension. Both derived the same rules and drifted. Per
+// memory/vscode_extension_architecture.md the split is:
+//
+//   - "what to show / what it means"   -> C# (the controller)
+//   - "turn it into VS Code API types" -> TypeScript/JavaScript (this file)
+
+const vscode = require('vscode');
+const uiRenderer = require('./uiRenderer');
+
+/**
+ * Opens a server-described form in a webview panel.
+ *
+ * @param {object} deps
+ * @param {() => Promise<any>} deps.ensureClient resolves the LSP client
+ * @param {(msg: string) => void} deps.log log sink (OutputChannel)
+ * @param {object} options
+ * @param {string} options.kind form kind understood by the server
+ *   ("autoConnect", ...)
+ * @param {{line: number, character: number}} [options.position] caret position
+ */
+async function showUiForm(deps, options) {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor) {
+        vscode.window.showWarningMessage('SystemVerilog LSP: open a SystemVerilog file first.');
+        return;
+    }
+    const doc = editor.document;
+    if (doc.languageId !== 'systemverilog' && doc.languageId !== 'verilog') {
+        vscode.window.showWarningMessage('SystemVerilog LSP: the active file is not SystemVerilog / Verilog.');
+        return;
+    }
+
+    const position = options && options.position
+        ? options.position
+        : { line: editor.selection.active.line, character: editor.selection.active.character };
+
+    let opened;
+    try {
+        const client = await deps.ensureClient();
+        opened = await client.request('rtl/ui/open', {
+            kind: options.kind,
+            textDocument: { uri: doc.uri.toString() },
+            position,
+        });
+    } catch (e) {
+        deps.log('rtl/ui/open ERROR: ' + (e && e.stack ? e.stack : e));
+        vscode.window.showErrorMessage('SystemVerilog LSP: opening the form failed (see the log).');
+        return;
+    }
+
+    if (!opened || !opened.tree) {
+        const message = (opened && opened.message) || 'the form could not be built';
+        vscode.window.showInformationMessage('SystemVerilog LSP: ' + message);
+        return;
+    }
+
+    const panel = vscode.window.createWebviewPanel(
+        'systemverilogLsp.uiForm',
+        opened.title || 'SystemVerilog',
+        vscode.ViewColumn.Beside,
+        { enableScripts: true, retainContextWhenHidden: true }
+    );
+
+    const panelId = opened.panelId;
+    panel.webview.html = uiRenderer.buildDocument({
+        nonce: createNonce(),
+        tree: opened.tree,
+    });
+
+    // When the panel goes away the server must forget the session: a closed form
+    // must not keep its state reachable.
+    let disposed = false;
+    const closeSession = () => {
+        if (disposed) return;
+        disposed = true;
+        deps.ensureClient()
+            .then(client => client.notify('rtl/ui/close', { panelId }))
+            .catch(() => { /* the server may already be gone */ });
+    };
+    panel.onDidDispose(closeSession);
+
+    panel.webview.onDidReceiveMessage(async (message) => {
+        if (!message || message.type !== 'uiEvent') return;
+
+        let result;
+        try {
+            const client = await deps.ensureClient();
+            result = await client.request('rtl/ui/event', {
+                panelId,
+                nodeId: message.nodeId,
+                kind: message.kind,
+                key: message.key,
+                value: message.value,
+            });
+        } catch (e) {
+            deps.log('rtl/ui/event ERROR: ' + (e && e.stack ? e.stack : e));
+            vscode.window.showErrorMessage('SystemVerilog LSP: the form failed (see the log).');
+            return;
+        }
+
+        const actions = (result && result.hostActions) || [];
+        let closeRequested = false;
+        for (const action of actions) {
+            try {
+                if (action.kind === 'applyTextEdits') {
+                    await applyTextEdits(doc.uri, action.edits || []);
+                    deps.log('form applied: ' + (action.edits || []).length + ' edit(s)');
+                } else if (action.kind === 'showMessage') {
+                    showMessage(action.message, action.severity);
+                } else if (action.kind === 'reveal') {
+                    await reveal(action.uri, action.line, action.character);
+                } else if (action.kind === 'closePanel') {
+                    closeRequested = true;
+                }
+            } catch (e) {
+                deps.log('host action ERROR (' + action.kind + '): ' + (e && e.stack ? e.stack : e));
+                vscode.window.showErrorMessage('SystemVerilog LSP: ' + action.kind + ' failed (see the log).');
+            }
+        }
+
+        // Re-render before closing: if the tree came back with the edits the user
+        // sees the final state for the instant it takes to dispose.
+        if (result && result.tree) {
+            panel.webview.postMessage({ type: 'render', tree: result.tree });
+        }
+        if (closeRequested) {
+            closeSession();
+            panel.dispose();
+        }
+    });
+}
+
+/** Applies server-produced edits through a WorkspaceEdit. */
+async function applyTextEdits(uri, edits) {
+    const workspaceEdit = new vscode.WorkspaceEdit();
+    for (const edit of edits) {
+        workspaceEdit.replace(uri, toRange(edit.range), edit.newText);
+    }
+    await vscode.workspace.applyEdit(workspaceEdit);
+}
+
+/** Opens a document and scrolls to the requested position. */
+async function reveal(uriString, line, character) {
+    if (!uriString) return;
+    const uri = vscode.Uri.parse(uriString);
+    const document = await vscode.workspace.openTextDocument(uri);
+    const editor = await vscode.window.showTextDocument(document);
+    const position = new vscode.Position(line || 0, character || 0);
+    editor.selection = new vscode.Selection(position, position);
+    editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
+}
+
+/** Shows a server-requested message. */
+function showMessage(text, severity) {
+    if (!text) return;
+    switch (severity) {
+        case 'error': vscode.window.showErrorMessage(text); break;
+        case 'warning': vscode.window.showWarningMessage(text); break;
+        default: vscode.window.showInformationMessage(text); break;
+    }
+}
+
+/** Converts an LSP range to a vscode.Range. */
+function toRange(range) {
+    if (!range) return new vscode.Range(0, 0, 0, 0);
+    return new vscode.Range(
+        range.start.line, range.start.character,
+        range.end.line, range.end.character
+    );
+}
+
+/** A random nonce for the webview CSP. */
+function createNonce() {
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    let text = '';
+    for (let i = 0; i < 32; i++) text += chars.charAt(Math.floor(Math.random() * chars.length));
+    return text;
+}
+
+module.exports = { showUiForm };
