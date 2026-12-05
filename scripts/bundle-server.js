@@ -27,7 +27,8 @@ const publishOut = path.join(extDir, 'server');
 
 if (!fs.existsSync(csproj)) {
     console.error('server project not found: ' + csproj);
-    console.error('run this from the RtlEditor2 repository (vscode-extension/scripts).');
+    console.error('the server projects must be sibling folders of RtlEditorVscodeExtension/');
+    console.error('(this script expects the repository layout: SystemVerilogLanguageServerWrapper/ next to it).');
     process.exit(1);
 }
 

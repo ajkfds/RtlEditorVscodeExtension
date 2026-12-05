@@ -64,7 +64,8 @@ if (!serverDll) {
     );
     if (build.status !== 0) {
         fail('could not build the language server',
-            'Install the .NET 10 SDK and run this from the RtlEditor2 repository.');
+            'Install the .NET 10 SDK and run this from the repository that holds '
+            + 'SystemVerilogLanguageServerWrapper/ next to RtlEditorVscodeExtension/.');
     }
     serverDll = candidates[1];
     if (!fs.existsSync(serverDll)) fail('the server build did not produce ' + serverDll);

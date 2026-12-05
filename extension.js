@@ -587,7 +587,8 @@ function withClient(fn) {
  * server are hit) and the extension host connects to it.
  *
  * The port is read from the environment of the extension host, which the
- * launch configuration in RtlEditor2.code-workspace sets via "env".
+ * "Run Extension (connect to C# server :9250)" launch configuration in
+ * <repo>/.vscode/launch.json sets via "env".
  */
 function debugServerPort() {
     const raw = process.env.SVLSP_SERVER_PORT;

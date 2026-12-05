@@ -6,6 +6,18 @@ server and RTL instance hierarchy to VS Code.
 The language server is bundled inside the extension (no separate .NET install
 or build step needed once it is packaged).
 
+> **Repository note.** This extension is the VS Code host of RtlEditor2, split
+> out of the desktop editor. `SystemVerilogCore`, `SystemVerilogLanguageServer`
+> and `SystemVerilogLanguageServerWrapper` are **sibling folders** of this one
+> (git submodules of the enclosing repository), not nested inside it. Paths in
+> this document are relative to the repository root unless they start with
+> `RtlEditorVscodeExtension/`.
+>
+> **Design rule.** The extension is display-only. Labels, ordering, availability,
+> snippet text and "what accept means" are decided by the C# side
+> (`SystemVerilogCore` / the language server). Adding a menu row or a tool is a
+> C# change; never implement one in `hierarchy.js` or `extension.js`.
+
 ## Features
 
 - Go to definition / Find references / Hover (markdown) / Outline
@@ -55,21 +67,22 @@ tokenised by a TextMate grammar, and the grammar's colours are what you see.
 
 | Input | Source |
 |---|---|
-| colours | `CodeEditor2VerilogPlugin/.../CodeDrawStyle.cs` (the editor palette) |
-| keywords / types | the parser's keyword sets in `CoreBridge/HoverGrammar.cs` |
+| colours | `SystemVerilogCore/Documents/VerilogColorPalette.cs` |
+| keywords / types | `SystemVerilogCore/Documents/HoverGrammar.cs` |
 
-so the VS Code hover cannot drift from the editor's mouse-over hint. Regenerate
-it after changing either:
+so the VS Code hover cannot drift from the palette the desktop editor paints
+with (both read the same `VerilogColorPalette`). Regenerate it after changing
+either:
 
 ```bash
 npm run generate-hover-grammar   # rewrite the grammar
 npm run check-hover-grammar      # fail if it is stale
 ```
 
-`npm run vsix` runs the generator before packaging, and
-`HoverGrammarTests` fails the test suite if the committed file is stale, is not
-contributed by `package.json`, colours a scope it does not emit (or vice versa),
-uses a colour outside the palette, or contains a regex that does not compile.
+`npm run vsix` runs the generator before packaging, and `npm run
+check-hover-grammar` fails when the committed file is stale. (The former
+`HoverGrammarTests` project is not part of this repository; the script is the
+check that runs here.)
 
 > The grammar is contributed for its own language id, deliberately **not** for
 > `systemverilog`: contributing a grammar for the editor language would take
@@ -79,9 +92,9 @@ uses a colour outside the palette, or contains a regex that does not compile.
 
 **All snippet logic is implemented in C#.** The extension holds none of it: it
 asks the server (`rtl/snippet`) for the text and inserts it. The desktop editor
-uses the same code - `CoreBridge.SnippetAdapter` produces the text and
-`Verilog/Snippets/SnippetRunner` drives the editor's highlights - so a snippet
-cannot behave differently in the two hosts.
+uses the same code - the `SystemVerilogCore.Snippets` builders produce the text
+and the editor's own runner drives its highlights - so a snippet cannot behave
+differently in the two hosts.
 
 Available from the command palette (`SystemVerilog Snippet: ...`) and the
 editor right-click menu:
@@ -96,8 +109,8 @@ editor right-click menu:
 | `Generate Modport` | Modport listing every logic signal of the enclosing interface |
 
 The text of every snippet comes from **one implementation**
-(`CoreBridge.SnippetAdapter` in the plugin), which renders the same template
-twice:
+(`SystemVerilogCore.Snippets.SnippetProvider` and its builders), which renders
+the same template twice:
 
 - `snippetText` with VS Code tab stops (`${1:name}`, `${2|a,b|}`) - inserted by
   this extension;
@@ -136,10 +149,11 @@ port to a signal that may not exist. `Fill Port Connections` is the tool that
 tool list the desktop editor shows, as a QuickPick:
 
 - the list itself is the server's (`rtl/toolMenu`), built from
-  `CoreBridge.ToolMenuCatalog` - the **same** catalog the editor iterates, so
-  adding a tool is a one-place change and the two menus cannot drift apart;
-- each row's availability is decided by the server (`CoreBridge.ToolMenuAdapter`),
-  which asks the snippet code itself whether the tool applies at the caret. A
+  `SystemVerilogCore.Snippets.ToolMenuCatalog` - the **same** catalog the editor
+  iterates, so adding a tool is a one-place change and the two menus cannot
+  drift apart;
+- each row's availability is decided by the server (`ToolMenuBuilder`), which
+  asks the snippet code itself whether the tool applies at the caret. A
   row that cannot run stays visible with the reason in its description, so the
   menu still matches the editor's (which always lists every tool);
 - picking a row runs the corresponding command (`systemverilogLsp.snippet.*`,
@@ -243,8 +257,8 @@ Explorer container.
 
 **Every** row of the node menu is defined by the language server - there are no
 hand-written rows left in this extension. The same catalog
-(`CoreBridge.HierarchyMenuCatalog`) also drives the desktop editor's NavigatePanel
-right-click menu, so the two environments cannot drift apart.
+(`SystemVerilogCore.Menus.HierarchyMenuCatalog`) also drives the desktop editor's
+NavigatePanel right-click menu, so the two environments cannot drift apart.
 
 | Entry | What it does |
 |---|---|
@@ -260,7 +274,7 @@ right-click menu, so the two environments cannot drift apart.
 | `Copy Instance Path` | copies the instance path (`u_mid.u_leaf`) |
 | `Property` | shows the node's path / instance path / error and warning counts |
 
-The rows live in the plugin's `CoreBridge.HierarchyMenuCatalog`, including the
+The rows live in `SystemVerilogCore.Menus.HierarchyMenuCatalog`, including the
 submenu nesting (`Entry.ParentId` / `Entry.IsSubmenu`); a plugin can append its
 own with `HierarchyMenuCatalog.Register(...)`. A row also declares which hosts
 offer it (`Entry.Hosts`): editor-only entries such as `Parse All` or
@@ -287,11 +301,11 @@ has **no API to add a menu row at run time** (`registerCommand` only supplies th
 implementation). A row written in C# therefore only reaches the menu if
 `package.json` already declares it.
 
-`CoreBridge/HierarchyMenuManifest` splices the catalog into `package.json`
-directly - no manual copy step:
+`SystemVerilogCore/Menus/HierarchyMenuManifest.cs` splices the catalog into
+`package.json` directly - no manual copy step:
 
 ```bash
-cd vscode-extension
+cd RtlEditorVscodeExtension
 npm run generate-menu     # rewrite package.json from the catalog
 npm run check-menu        # exit 1 when package.json is stale
 ```
@@ -351,7 +365,8 @@ draws it too (that path uses `entry.icon` from `rtl/hierarchyMenu`).
 The error / warning / dirty overlays are baked into the SVG assets
 (`icons/{icon}-{badge}.svg`), because `TreeItem.iconPath` carries one icon and
 cannot draw an overlay. Those variants are generated from the base icons by
-`CoreBridge/BadgeIconGenerator.cs`, and the same command refreshes them:
+`SystemVerilogCore/Menus/BadgeIconGenerator.cs`, and the same command refreshes
+them:
 
 ```bash
 npm run generate-menu    # package.json + badge icons
@@ -362,9 +377,10 @@ npm run check-menu       # fails when either is out of date
 `scripts/generate-badge-icons.js` is now a thin wrapper around that C# generator;
 the geometry and colours live in one place only.
 
-`SystemVerilogLanguageServer.Tests/HierarchyMenuManifestTests` and
-`HierarchyMenuManifestSyncTests` fail when `package.json`, `hierarchy.js` and the
-catalog drift apart.
+`npm run check-menu` is the check that runs in this repository: it exits 1 when
+`package.json` (and the badge icons) no longer match the catalog. The former
+`HierarchyMenuManifestTests` / `HierarchyMenuManifestSyncTests` projects are not
+part of this repository.
 
 #### `Show Menu...` fallback
 
@@ -421,7 +437,7 @@ required on end-user machines.
 Prerequisites for building: .NET SDK, Node.js, and `npm i -g @vscode/vsce`.
 
 ```bash
-cd vscode-extension
+cd RtlEditorVscodeExtension
 npm run vsix
 ```
 
@@ -463,22 +479,27 @@ development host die with exit code 134 right after
 
 ### Release to GitHub
 
-A GitHub Actions workflow is provided at
-`.github/workflows/vscode-extension-release.yml`. It builds the server, packages
-the `.vsix` and attaches it to a GitHub Release when you push a `v*` tag:
+> **No CI workflow ships in this repository yet.** The release workflow that used
+> to be described here (`.github/workflows/vscode-extension-release.yml`) is not
+> part of the current tree; `npm run vsix` is the release path. If CI is added
+> back, it should run the same steps and must not skip the menu / hover-grammar
+> regeneration.
+>
+> The intended release flow, for reference, is to tag and attach the built
+> `.vsix` to a GitHub Release:
 
 ```bash
 git tag v0.1.0
 git push origin v0.1.0
 ```
 
-You can also run the workflow manually (Actions → "Release VS Code extension" →
-Run workflow); the `.vsix` is uploaded as a downloadable artifact.
+The `.vsix` is then attached to that release (or uploaded as an artifact when the
+workflow is run manually).
 
 ### Icon (optional)
 
 To show an icon on the Marketplace / Extensions list, add a 128x128 `icon.png`
-under `vscode-extension/` and reference it from `package.json`:
+under `RtlEditorVscodeExtension/` and reference it from `package.json`:
 
 ```json
 "icon": "icon.png"
@@ -510,8 +531,8 @@ Two things are worth knowing here:
 
 ### Debug both sides at once (recommended)
 
-Open `RtlEditor2.code-workspace` in VS Code and press `F5`, choosing
-**Extension + Language Server**. This is a compound launch that starts:
+Open `SystemVerilogVSCodeExtension.code-workspace` in VS Code and press `F5`,
+choosing **Extension + Language Server**. This is a compound launch that starts:
 
 1. **Launch: SystemVerilog Language Server (C#)** — the wrapper under the C#
    debugger (breakpoints in either assembly work). It listens on
@@ -543,13 +564,15 @@ spawning it. Without that variable the extension spawns the server as usual
 
 | File | Purpose |
 |---|---|
-| `<repo>/.vscode/launch.json` | **The debug configurations.** The three scenarios below. Used when the repository folder or `RtlEditor2.code-workspace` is open. |
+| `<repo>/.vscode/launch.json` | **The debug configurations.** The three scenarios below. Used when the repository folder or `SystemVerilogVSCodeExtension.code-workspace` is open. |
 | `RtlEditorVscodeExtension/.vscode/launch.json` | **The release check.** One plain **Run Extension** entry with no debug transport, so the extension behaves like an installed `.vsix`. |
 
 The same configurations used to be duplicated in three files (including a
-`launch` block inside `RtlEditor2.code-workspace`). The copies drifted - the port,
+`launch` block inside the `.code-workspace` file). The copies drifted - the port,
 the binary path and the entry names all diverged - so there is now exactly one
-debug file and `DebugLaunchConfigTests` fails if a second one appears.
+debug file (`.vscode/launch.json` at the repository root) and the
+`.code-workspace` deliberately holds **no** `launch` block. Keep it that way: a
+second copy is how the port and the binary path drift apart again.
 
 The three debug scenarios:
 
@@ -606,13 +629,14 @@ You can run the C# side from **Visual Studio** and the extension from VS Code.
 The transport is the same (the wrapper listens on `--port`, the extension
 connects), so only the "who launches the server" part changes:
 
-1. **Visual Studio**: open `RtlEditor2.sln`, set
+1. **Visual Studio**: open `SystemVerilogVSCodeExtension.sln`, set
    `SystemVerilogLanguageServerWrapper` as the startup project, pick the launch
    profile **Wrapper (debug with the VS Code extension)**
    (`SystemVerilogLanguageServerWrapper/Properties/launchSettings.json`) and
    press `F5`. It runs the wrapper with `--port 9250`.
-2. **VS Code**: open the repository folder (or `RtlEditor2.code-workspace`) and
-   press `F5` with **Run Extension (connect to C# server :9250)**.
+2. **VS Code**: open the repository folder (or
+   `SystemVerilogVSCodeExtension.code-workspace`) and press `F5` with
+   **Run Extension (connect to C# server :9250)**.
 
    Connecting is the same job whichever process started the server, so there is
    no separate "Visual Studio" entry: the connect-only configuration is it.
@@ -637,14 +661,15 @@ Notes:
   (`dotnet run --project SystemVerilogLanguageServerWrapper -- --port 9250`),
   then in Visual Studio use **Debug > Attach to Process** and pick the
   `SystemVerilogLanguageServerWrapper` process.
-- These properties are pinned by `DebugLaunchConfigTests`: the C# config launches
-  the **wrapper**, both halves agree on the port, `stopAll` is `false`, the
-  connect-only entry names the port it connects to, `build-server` builds the
+- These properties used to be pinned by `DebugLaunchConfigTests` (not part of
+  this repository). The invariants are still the ones to keep: the C# config
+  launches the **wrapper**, both halves agree on the port, `stopAll` is `false`,
+  the connect-only entry names the port it connects to, `build-server` builds the
   wrapper, the connect budget stays long enough for a cold debug start, and the
   debug configurations exist in **one file only** (a second copy, or a `launch`
-  block in the `.code-workspace`, fails the build). The Visual Studio workflow is
-  pinned too: a launch profile that passes `--port` and a stdio profile for
-  pre-request breakpoints.
+  block in the `.code-workspace`, is how the port and binary path drift apart).
+  The Visual Studio workflow needs a launch profile that passes `--port` and a
+  stdio profile for pre-request breakpoints.
 
 ### Updating the bundled server
 
