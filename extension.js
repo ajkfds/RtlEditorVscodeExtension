@@ -603,17 +603,26 @@ function debugServerPort() {
  */
 function connectToDebugServer(port) {
     const net = require('net');
-    // Keep this short: while the connection is being retried, getChildren()
-    // (and therefore the RTL Hierarchy view) is still waiting, so a long
-    // timeout looks like "the tree never loads". The compound launch starts
-    // the server first, so a few seconds is plenty; after that the caller
-    // falls back to spawning the server.
+    // How long to wait for the C# debug server before giving up.
     //
-    // 4s (was 10s): the fallback is what actually makes the extension work
-    // when the C# debug session is not running, so waiting longer only delays
-    // a working state. The compound launch starts the server first, so a
-    // healthy debug session connects on the first attempt anyway.
-    const deadline = Date.now() + 4000;
+    // This is only reached when SVLSP_SERVER_PORT is set, i.e. when the user
+    // explicitly asked for the C# debug transport - so the cost of waiting is
+    // paid only in the case where the session is being set up anyway. Waiting
+    // too little is much worse than waiting too long: the caller then falls
+    // back to spawning the bundled server, which *works* but binds no C#
+    // breakpoint, so the session silently stops being debuggable. That is the
+    // failure this timeout exists to avoid.
+    //
+    // Measured: the wrapper starts listening ~0.52 s after launch without a
+    // debugger. Under the C# debugger it is slower (symbol loading), so the
+    // budget has to cover a cold start. 4 s was too tight; 20 s costs nothing
+    // in the healthy case (the first attempt connects) and only delays the
+    // "you forgot to start the server" error.
+    //
+    // SVLSP_SERVER_CONNECT_TIMEOUT_MS overrides it for slow machines.
+    const configured = parseInt(process.env.SVLSP_SERVER_CONNECT_TIMEOUT_MS || '', 10);
+    const budgetMs = Number.isFinite(configured) && configured > 0 ? configured : 20000;
+    const deadline = Date.now() + budgetMs;
     let attemptCount = 0;
     return new Promise((resolve, reject) => {
         const attempt = () => {
@@ -637,10 +646,12 @@ function connectToDebugServer(port) {
                 if (Date.now() > deadline) {
                     reject(new Error(
                         'could not connect to the debug server on 127.0.0.1:' + port +
-                        ' after ' + attemptCount + ' attempt(s): ' + err.message +
+                        ' after ' + attemptCount + ' attempt(s) in ' + budgetMs + ' ms: ' + err.message +
                         '. Start "Launch: SystemVerilog Language Server (C#)" (or the ' +
                         '"Extension + Language Server" compound) first, or unset ' +
-                        'SVLSP_SERVER_PORT to let the extension spawn the server itself.'));
+                        'SVLSP_SERVER_PORT to let the extension spawn the server itself. ' +
+                        'If the C# session IS running, it may have failed to bind the port ' +
+                        '(a previous session still holding it?) - see its Debug Console output.'));
                     return;
                 }
                 // Log the first attempt and then every 8th (~2s) so a wait is

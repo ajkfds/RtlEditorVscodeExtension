@@ -522,7 +522,7 @@ Open `RtlEditor2.code-workspace` in VS Code and press `F5`, choosing
 
 **The second configuration only CONNECTS — it does not start the server.**
 Running it on its own is the usual cause of "the JS side debugs but C# does
-not": the extension waits 4 seconds, logs
+not": the extension waits (20 s by default), logs
 
 ```
 debug transport unavailable, falling back to spawning the server: ...
@@ -558,10 +558,21 @@ Notes:
   build (DLL locked by a running server / lingering testhost) would abort the
   whole compound launch, and the extension host then dies with exit code 134
   before any extension code runs.
-- The extension retries the TCP connection for **4 seconds** and then falls back
+- The extension retries the TCP connection for **20 seconds** and then falls back
   to spawning the bundled server. A fallback means the C# session is not used,
   so C# breakpoints will not bind - which is why the server is listed first in
   the compound.
+  The budget is deliberately generous: the wrapper starts listening ~0.52 s
+  after launch without a debugger (measured), but a cold start **under the C#
+  debugger** is slower because of symbol loading. A budget that is too short
+  would fall back silently and stop the session being debuggable, which is worse
+  than waiting. Override it with `SVLSP_SERVER_CONNECT_TIMEOUT_MS` on a slow
+  machine.
+- **If the C# session cannot bind the port** (a previous debug session is still
+  running, so `9250` is taken), it now says so in its Debug Console output:
+  `could not listen on 127.0.0.1:9250: ... another process (a previous debug
+  session?) is using the port`. Stop the leftover process, or use a different
+  `--port` together with the same `SVLSP_SERVER_PORT`.
 - **Run Extension** (without `SVLSP_SERVER_PORT`) never reaches the Debug build
   of the server: it spawns the published copy under `server/`. Use the compound
   (or the connect half together with the C# launch) to debug C#.
@@ -579,6 +590,12 @@ Notes:
   If you rename the folder, update those variables too.
 - To debug only the extension, run **Run Extension** (the non-TCP one); it
   spawns the server itself and needs no other configuration.
+- These properties are pinned by `DebugLaunchConfigTests`: the C# config launches
+  the **wrapper**, both halves agree on the port, `stopAll` is `false`, the
+  connect half keeps its `[compound only]` name, `build-server` builds the
+  wrapper, and the connect budget stays long enough for a cold debug start.
+  A future edit that breaks the pairing fails there instead of in a debug
+  session.
 
 ### Updating the bundled server
 
