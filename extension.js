@@ -1940,7 +1940,23 @@ function registerSnippetCommands(context) {
             vscode.commands.registerCommand(command, () => applySnippet(kind, argument))
         );
     }
-    logLine('snippet commands registered (alwaysFF / autoFormat / moduleInstance / portConnectionCreate / portInvert / modport)');
+
+    // Runs a snippet whose kind is not known to this file: a snippet the wrapper
+    // contributed (a settings template, or the C# example). The kind is the
+    // argument, so adding one on the C# side needs no change here - the same
+    // rule the generated hierarchy menu rows follow.
+    context.subscriptions.push(
+        vscode.commands.registerCommand(SNIPPET_KIND_COMMAND,
+            (kind, argument) => {
+                if (!kind) {
+                    vscode.window.showWarningMessage('SystemVerilog LSP: no snippet kind given.');
+                    return;
+                }
+                return applySnippet(kind, argument);
+            })
+    );
+
+    logLine('snippet commands registered (alwaysFF / autoFormat / moduleInstance / portConnectionCreate / portInvert / modport / applyKind)');
 }
 
 // ---- tool menu (Shift+Space) -------------------------------------------
@@ -2019,12 +2035,27 @@ function loadWrapperToolCommands(server) {
     }
 }
 
+/**
+ * True when the wrapper contributes this tool id as a SNIPPET.
+ *
+ * A contributed snippet has no VS Code command: its text is produced by the
+ * wrapper through `rtl/snippet`, with the tool id as the `kind`. The wrapper
+ * reports those rows as available (see WrapperMenuContribution.GetToolDisabledReason),
+ * so the client has to know how to run one: `systemverilogLsp.snippet.applyKind`
+ * takes the id as its argument.
+ */
+const SNIPPET_KIND_COMMAND = 'systemverilogLsp.snippet.applyKind';
+
 /** The command that runs a tool row, or null when nothing can run it. */
 function toolCommandFor(id) {
     if (Object.prototype.hasOwnProperty.call(wrapperToolCommands, id)) {
         return wrapperToolCommands[id];
     }
-    return TOOL_MENU_COMMANDS[id];
+    const builtIn = TOOL_MENU_COMMANDS[id];
+    if (builtIn !== undefined) return builtIn;
+    // Not a built-in and not mapped to a command: a wrapper-contributed snippet
+    // is the only remaining kind that can run, and it runs through its own id.
+    return SNIPPET_KIND_COMMAND;
 }
 
 /** Shows the tool menu (the Shift+Space list) as a QuickPick. */
@@ -2109,7 +2140,13 @@ async function showToolMenu() {
 
     logLine('tool menu: ' + picked.toolId + ' -> ' + command);
     try {
-        await vscode.commands.executeCommand(command);
+        // A contributed snippet runs through its own kind, which is the tool id
+        // itself; every other row names a command that takes no argument.
+        if (command === SNIPPET_KIND_COMMAND) {
+            await vscode.commands.executeCommand(command, picked.toolId);
+        } else {
+            await vscode.commands.executeCommand(command);
+        }
     } catch (e) {
         logLine('tool menu command ERROR (' + command + '): ' + (e && e.stack ? e.stack : e));
         vscode.window.showErrorMessage('SystemVerilog LSP: ' + command + ' failed (see the log).');
@@ -2141,7 +2178,21 @@ function registerAutoConnectCommand(context) {
         vscode.commands.registerCommand('systemverilogLsp.autoConnect', () =>
             uiView.showUiForm({ ensureClient, log: logLine }, { kind: 'autoConnect' }))
     );
+    // A second form, from a DIFFERENT snippet: "Fill Port Connections" offers one
+    // row per port instead of inserting tab stops. It needs no new client code -
+    // the server describes it (rtl/ui/open with kind "snippetForm") and the same
+    // webview renders it, because the interaction model lives in the generic
+    // UiSelectionFormController rather than in the auto-connect form.
+    context.subscriptions.push(
+        vscode.commands.registerCommand('systemverilogLsp.snippet.portConnectionsForm', () =>
+            uiView.showUiForm({ ensureClient, log: logLine }, {
+                kind: 'snippetForm',
+                snippet: 'portConnectionCreate',
+            }))
+    );
+
     logLine('auto-connect command registered');
+    logLine('snippet form command registered (systemverilogLsp.snippet.portConnectionsForm)');
 }
 
 function deactivate() {

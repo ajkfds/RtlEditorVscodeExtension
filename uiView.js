@@ -28,7 +28,8 @@ const uiRenderer = require('./uiRenderer');
  * @param {(msg: string) => void} deps.log log sink (OutputChannel)
  * @param {object} options
  * @param {string} options.kind form kind understood by the server
- *   ("autoConnect", ...)
+ *   ("autoConnect", "messages", "snippetForm")
+ * @param {string} [options.snippet] snippet id, for kind "snippetForm"
  * @param {{line: number, character: number}} [options.position] caret position
  */
 async function showUiForm(deps, options) {
@@ -50,11 +51,16 @@ async function showUiForm(deps, options) {
     let opened;
     try {
         const client = await deps.ensureClient();
-        opened = await client.request('rtl/ui/open', {
+        const params = {
             kind: options.kind,
             textDocument: { uri: doc.uri.toString() },
             position,
-        });
+        };
+        // Forward the form's own selector (a snippet id). It is what lets ONE
+        // form kind serve several snippets without the client knowing any of
+        // them: the server decides which rows the snippet has.
+        if (options.snippet) params.snippet = options.snippet;
+        opened = await client.request('rtl/ui/open', params);
     } catch (e) {
         deps.log('rtl/ui/open ERROR: ' + (e && e.stack ? e.stack : e));
         vscode.window.showErrorMessage('SystemVerilog LSP: opening the form failed (see the log).');

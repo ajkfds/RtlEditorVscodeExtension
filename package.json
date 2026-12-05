@@ -145,7 +145,7 @@
       },
       {
         "command": "systemverilogLsp.hierarchy.simulationSetup",
-        "title": "Simulation Setup (files)",
+        "title": "▶ Simulation Setup (files)",
         "category": "RTL Hierarchy"
       },
       {
@@ -156,19 +156,19 @@
       },
       {
         "command": "systemverilogLsp.hierarchy.openInExplorer",
-        "title": "Open in Explorer",
+        "title": "\uD83D\uDD0D Open in Explorer",
         "category": "RTL Hierarchy",
         "icon": "$(folder-opened)"
       },
       {
-        "command": "systemverilogLsp.hierarchy.copyInstancePath",
-        "title": "Copy Instance Path",
+        "command": "systemverilogLsp.hierarchy.copyPath",
+        "title": "Copy Path",
         "category": "RTL Hierarchy",
         "icon": "$(clippy)"
       },
       {
-        "command": "systemverilogLsp.hierarchy.copyPath",
-        "title": "Copy Path",
+        "command": "systemverilogLsp.hierarchy.copyInstancePath",
+        "title": "▶️ Copy Instance Path",
         "category": "RTL Hierarchy",
         "icon": "$(clippy)"
       },
@@ -216,6 +216,16 @@
       {
         "command": "systemverilogLsp.autoConnect",
         "title": "Auto Connect Ports",
+        "category": "SystemVerilog Snippet"
+      },
+      {
+        "command": "systemverilogLsp.snippet.portConnectionsForm",
+        "title": "Fill Port Connections (row form)",
+        "category": "SystemVerilog Snippet"
+      },
+      {
+        "command": "systemverilogLsp.snippet.applyKind",
+        "title": "Apply a snippet by kind (wrapper-contributed snippets)",
         "category": "SystemVerilog Snippet"
       },
       {
@@ -365,6 +375,11 @@
           "group": "systemverilogSnippet@7"
         },
         {
+          "command": "systemverilogLsp.snippet.portConnectionsForm",
+          "when": "editorLangId == systemverilog || editorLangId == verilog",
+          "group": "systemverilogSnippet@8"
+        },
+        {
           "command": "systemverilogLsp.showToolMenu",
           "when": "editorLangId == systemverilog || editorLangId == verilog",
           "group": "systemverilogSnippet@0"
@@ -459,11 +474,6 @@
           "group": "040_hierarchyMenu"
         },
         {
-          "command": "systemverilogLsp.hierarchy.copyInstancePath",
-          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
-          "group": "050_hierarchyMenu"
-        },
-        {
           "command": "systemverilogLsp.hierarchy.copyPath",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFolder",
           "group": "050_hierarchyMenu"
@@ -475,6 +485,11 @@
         },
         {
           "command": "systemverilogLsp.hierarchy.copyPath",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
+          "group": "050_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.copyInstancePath",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
           "group": "050_hierarchyMenu"
         },

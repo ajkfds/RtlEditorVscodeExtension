@@ -112,6 +112,22 @@ const NO_BADGE_ICONS = new Set(['folder', 'project']);
 const BADGEABLE_ICONS = new Set(
     [...ICON_NAMES].filter((name) => !NO_BADGE_ICONS.has(name)));
 
+// ---- label colours ------------------------------------------------------
+//
+// A node can carry a SEMANTIC label style (HierarchyNode.labelStyle) instead of
+// a colour: the server says what the node means, the client decides how to paint
+// it. This mirrors how the icons and badges work, and it is the same rule the
+// server-described forms follow (UiStyle in C#).
+//
+// The only value today is "crossProject": the node's instantiation resolves into
+// another project (`// @project <name>`), so the module it points at is not part
+// of this project's compile set. The desktop editor's NavigatePanel draws those
+// labels red, and the tree matches it using the theme's error colour so the
+// colour stays readable on light and dark themes.
+const LABEL_STYLES = {
+    crossProject: 'errorForeground',
+};
+
 // codicon fallbacks for names the client does not ship an SVG for.
 //
 // "module" / "interface" are no longer sent by the server (an instance uses
@@ -204,11 +220,45 @@ class HierarchyItem {
         this.contextValue = options.contextValue;
         this.collapsible = options.collapsible;
         this.tooltip = options.tooltip;
+        // Semantic label colour, or undefined for the normal foreground. The
+        // server sends a NAME ("crossProject"), never a colour, so the tree
+        // follows the user's theme like every other colour in this extension.
+        this.labelStyle = options.labelStyle;
         // absolute paths for the file operations (Add / Delete / Open in
         // Explorer), resolved by the server
         this.fsPath = options.fsPath;
         this.dirPath = options.dirPath;
     }
+}
+
+/**
+ * The scheme of the synthetic URIs used to colour a tree item's label.
+ *
+ * VS Code cannot colour a `TreeItemLabel` directly: the only way to colour a
+ * tree row's text is a `FileDecoration` with a theme colour, and a decoration
+ * needs a `resourceUri`. So an item whose label has a semantic style gets a
+ * synthetic URI here and the decoration provider answers for it. The URI never
+ * reaches the file system - it only exists inside the tree view.
+ */
+const LABEL_URI_SCHEME = 'systemverilogLsp-label';
+
+/**
+ * A stable identity for a hierarchy node, used as the query of its synthetic
+ * label URI.
+ *
+ * VS Code identifies a tree item by its resourceUri when it has one, so two
+ * cross-project nodes must not share a URI or the view would collapse them into
+ * a single row. The node's own coordinates (instance path, or file + folder) are
+ * unique within the tree, and they survive a refresh, which is what the tree
+ * needs.
+ */
+function nodeKey(element) {
+    // The instance path alone is not unique across the workspace: two files can
+    // both contain "u_leaf". The file the node lives in is part of its identity,
+    // so it is part of the key.
+    const owner = element.parentUri || element.folderPath || element.uri || '';
+    const path = element.instancePath || element.label || '';
+    return encodeURIComponent((element.kind || '') + '|' + owner + '|' + path);
 }
 
 class HierarchyProvider {
@@ -223,6 +273,14 @@ class HierarchyProvider {
         this.extensionUri = extensionUri;
         this.log = log || (() => {});
         this.revealLog = revealLog || (() => {});
+        // Synthetic label URIs -> theme colour id. Filled while mapping a node
+        // onto a TreeItem and read back by the decoration provider, so the tree
+        // only has to hold the pair it needs to paint.
+        // Emitted when a decoration may have changed. The decoration itself is
+        // derived from the synthetic URI (the colour id rides in its path), so
+        // there is no per-node state to keep in step with a refresh.
+        this._onDidChangeFileDecorations = new vscode.EventEmitter();
+        this.onDidChangeFileDecorations = this._onDidChangeFileDecorations.event;
         // set once we auto-revealed the log for an empty top level, so we do
         // not steal focus on every redraw
         this.revealedLogOnce = false;
@@ -339,6 +397,26 @@ class HierarchyProvider {
         const iconPath = this._resolveIconPath(element.icon, element.badge, iconColor);
         if (iconPath) item.iconPath = iconPath;
 
+        // Label colour. VS Code has no "set the label colour" API: a tree row's
+        // text can only be coloured through a FileDecoration, and a decoration
+        // needs a resourceUri. So a styled item gets a synthetic URI (it never
+        // touches the file system) and the provider below answers for it. The
+        // label itself stays a plain string, which VS Code prefers over the URI.
+        //
+        // The URI must be UNIQUE PER NODE: VS Code derives a tree item's identity
+        // from resourceUri when no explicit id is given, so one shared URI would
+        // make every cross-project node the same item (the tree would show one
+        // row and expand it instead of the real ones). The node key therefore
+        // goes into the query.
+        const labelColor = this._resolveLabelColor(element.labelStyle);
+        if (labelColor) {
+            item.resourceUri = vscode.Uri.from({
+                scheme: LABEL_URI_SCHEME,
+                path: '/' + labelColor,
+                query: nodeKey(element),
+            });
+        }
+
         // Default click action: open the node's own file. For an instance the
         // server sends the instantiated module's source as `uri` (matching the
         // editor's NavigatePanel), so clicking "AAA" under PartialAssign.sv
@@ -372,6 +450,32 @@ class HierarchyProvider {
      * When the name has no shipped SVG (a kind added on the server later) a
      * codicon is used, which still carries the theme colour fallback.
      */
+    /**
+     * Maps a server-sent label style name onto a VS Code theme colour id, or
+     * undefined when the node has none.
+     *
+     * The server never sends a colour, only the meaning (`crossProject`), so the
+     * tree stays theme-aware and a new style is a one-line addition here.
+     */
+    _resolveLabelColor(labelStyle) {
+        if (!labelStyle) return undefined;
+        return LABEL_STYLES[labelStyle];
+    }
+
+    /**
+     * Answers the decoration that colours a tree row's label.
+     *
+     * The URI was minted by getTreeItem() for a node with a semantic style; the
+     * colour id rides in its path, so the provider needs no lookup and no state
+     * that could go stale after a refresh.
+     */
+    provideFileDecoration(uri) {
+        if (!uri || uri.scheme !== LABEL_URI_SCHEME) return undefined;
+        const colorId = decodeURIComponent(uri.path.replace(/^\//, ''));
+        if (!colorId) return undefined;
+        return { color: new vscode.ThemeColor(colorId) };
+    }
+
     _resolveIconPath(iconName, badge, iconColor) {
         if (iconName && ICON_NAMES.has(iconName) && this.extensionUri) {
             // Only icons that actually ship a badge variant may take one; a
@@ -489,6 +593,8 @@ class HierarchyProvider {
             contextValue: node.contextValue,
             collapsible: node.collapsible,
             tooltip: node.tooltip,
+            // semantic label colour ("crossProject"), decided by the server
+            labelStyle: node.labelStyle,
             fsPath: node.fsPath,
             dirPath: node.dirPath,
         }));
@@ -509,6 +615,17 @@ function registerHierarchy(context, ensureClient, log, revealLog) {
     });
     context.subscriptions.push(view);
     context.subscriptions.push(provider._onDidChangeTreeData);
+
+    // Label colours are drawn through a FileDecoration: VS Code's tree API has no
+    // "colour this label" property, but a decoration's `color` is applied to the
+    // row's text. The provider answers only for the synthetic URIs minted in
+    // getTreeItem(), so no real file is decorated.
+    context.subscriptions.push(
+        vscode.window.registerFileDecorationProvider({
+            provideFileDecoration: (uri) => provider.provideFileDecoration(uri),
+            onDidChangeFileDecorations: provider.onDidChangeFileDecorations,
+        })
+    );
 
     // Clicking a node must BOTH switch the editor to the node's declaration and
     // re-parse its file (so the hierarchy and its errors are fresh).
