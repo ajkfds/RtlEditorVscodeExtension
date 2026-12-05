@@ -1501,8 +1501,15 @@ function activateCore(context) {
         vscode.workspace.onDidSaveTextDocument(async (doc) => {
             const lang = doc && doc.languageId;
             if (lang !== 'systemverilog' && lang !== 'verilog') return;
-            // the server re-parses on didChange; refresh the hierarchy so the
-            // instance tree reflects the saved file
+            // The server re-parses on didSave and then pushes
+            // rtl/hierarchyInvalidated (see HandleDidSave), which is what makes
+            // the tree redraw. `send` is fire-and-forget, so redrawing here as
+            // well ran the tree fetch BEFORE the re-parse had happened - the
+            // client then rebuilt the hierarchy from the previous parse result
+            // and, for an instantiation that only resolves once the file is
+            // parsed again (`// @project`), the child node disappeared until the
+            // next redraw. The server's push is the ordering guarantee, so the
+            // client deliberately does not redraw on its own here.
             try {
                 const c = await ensureClient();
                 if (c) {
@@ -1513,10 +1520,10 @@ function activateCore(context) {
                 }
             } catch (e) {
                 logLine('didSave send ERROR: ' + (e && e.message));
+                // The notification never reached the server, so no push will
+                // follow: redraw once so the tree is not left stale.
+                hierarchyProvider.refreshTree();
             }
-            // the save only changed the parse result of a file the server
-            // already knows: redraw without re-scanning the workspace roots
-            hierarchyProvider.refreshTree();
         })
     );
 

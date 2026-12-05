@@ -149,6 +149,36 @@
         "category": "RTL Hierarchy"
       },
       {
+        "command": "systemverilogLsp.hierarchy.wrapperSimulation.run",
+        "title": "Run Simulation",
+        "category": "RTL Hierarchy",
+        "icon": "$(play)"
+      },
+      {
+        "command": "systemverilogLsp.hierarchy.wrapperSimulation.createFileList",
+        "title": "Create FileList",
+        "category": "RTL Hierarchy",
+        "icon": "$(list-ordered)"
+      },
+      {
+        "command": "systemverilogLsp.hierarchy.wrapperSimulation.showWaveView",
+        "title": "Show WaveView",
+        "category": "RTL Hierarchy",
+        "icon": "$(graph)"
+      },
+      {
+        "command": "systemverilogLsp.hierarchy.wrapperSimulation.openFolder",
+        "title": "Open Simulation Folder",
+        "category": "RTL Hierarchy",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "systemverilogLsp.hierarchy.wrapperSimulation.terminal",
+        "title": "Terminal on Simulation Folder",
+        "category": "RTL Hierarchy",
+        "icon": "$(terminal)"
+      },
+      {
         "command": "systemverilogLsp.hierarchy.deleteNode",
         "title": "Delete",
         "category": "RTL Hierarchy",
@@ -341,6 +371,56 @@
           "command": "systemverilogLsp.hierarchy.simulationSetup",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
           "group": "010_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.wrapperSimulation.run",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFile",
+          "group": "020_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.wrapperSimulation.run",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
+          "group": "020_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.wrapperSimulation.createFileList",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFile",
+          "group": "030_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.wrapperSimulation.createFileList",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
+          "group": "030_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.wrapperSimulation.showWaveView",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFile",
+          "group": "040_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.wrapperSimulation.showWaveView",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
+          "group": "040_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.wrapperSimulation.openFolder",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFile",
+          "group": "050_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.wrapperSimulation.openFolder",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
+          "group": "050_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.wrapperSimulation.terminal",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFile",
+          "group": "060_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.wrapperSimulation.terminal",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
+          "group": "060_hierarchyMenu"
         }
       ],
       "editor/context": [

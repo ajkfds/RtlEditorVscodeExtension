@@ -42,6 +42,12 @@ const GENERATED_COMMAND_PREFIX = 'systemverilogLsp.hierarchy.';
 
 // Catalog entry ids that have a native row. Kept in the same order as the
 // generated package.json rows; the test compares this list with the catalog.
+// The `wrapperSimulation.*` rows are the wrapper's Simulation flyout (stub rows:
+// Run Simulation / Create FileList / Show WaveView / Open Simulation Folder /
+// Terminal on Simulation Folder). They are contributed by the wrapper, so
+// `rtl/hierarchyMenuInvoke` routes them to it; this list only has to register a
+// command id so VS Code does not report "command not found" for the generated
+// menu rows.
 const GENERATED_HIERARCHY_MENU_IDS = [
     'addBlankFile',
     'addFolder',
@@ -54,6 +60,11 @@ const GENERATED_HIERARCHY_MENU_IDS = [
     'copyInstancePath',
     'copyPath',
     'showProperty',
+    'wrapperSimulation.run',
+    'wrapperSimulation.createFileList',
+    'wrapperSimulation.showWaveView',
+    'wrapperSimulation.openFolder',
+    'wrapperSimulation.terminal',
 ];
 
 // ---- icons -------------------------------------------------------------
