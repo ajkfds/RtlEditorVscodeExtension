@@ -1991,7 +1991,10 @@ const TOOL_MENU_COMMANDS = {
     portConnectionCreate: 'systemverilogLsp.snippet.portConnectionCreate',
     portInvert: 'systemverilogLsp.snippet.portInvert',
     modport: 'systemverilogLsp.snippet.modport',
-    connectionCheck: null,
+    // A form, not an edit: the server describes the driver / receiver rows and
+    // the same webview renders them. It used to be null (the result lived in a
+    // tree view only the desktop editor had).
+    connectionCheck: 'systemverilogLsp.snippet.connectionCheckForm',
     toUpper: 'editor.action.transformToUppercase',
     toLower: 'editor.action.transformToLowercase',
 };
@@ -2191,8 +2194,23 @@ function registerAutoConnectCommand(context) {
             }))
     );
 
+    // Connection Check: one row per driver / receiver of the signal at the
+    // caret, across the hierarchy. Clicking a row selects the node in the RTL
+    // Hierarchy and the drive / receive site in the editor.
+    //
+    // Same mechanism as the port form: the server describes the rows and the
+    // generic UiSelectionFormController owns the interaction, so this adds no
+    // client-side logic - only the snippet id.
+    context.subscriptions.push(
+        vscode.commands.registerCommand('systemverilogLsp.snippet.connectionCheckForm', () =>
+            uiView.showUiForm({ ensureClient, log: logLine }, {
+                kind: 'snippetForm',
+                snippet: 'connectionCheck',
+            }))
+    );
+
     logLine('auto-connect command registered');
-    logLine('snippet form command registered (systemverilogLsp.snippet.portConnectionsForm)');
+    logLine('snippet form commands registered (portConnectionsForm / connectionCheckForm)');
 }
 
 function deactivate() {

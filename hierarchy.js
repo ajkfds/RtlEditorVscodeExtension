@@ -565,6 +565,77 @@ class HierarchyProvider {
     }
 
     /**
+     * Resolves a (base file, instance path) pair to the tree node it addresses.
+     *
+     * <p>
+     * The pair is the tree's own addressing scheme: the server reports it for
+     * every node as <c>parentUri</c> / <c>instancePathSegments</c>, so this walks
+     * the tree the same way the user would (expand the file, then follow the
+     * instance names) and returns the node. It is used by
+     * <c>systemverilogLsp.selectHierarchyNode</c>, i.e. when a server-described
+     * form points at a place in the design.
+     * </p>
+     *
+     * <p>
+     * The chain is resolved from the FILE node of <code>baseUri</code>, which is
+     * exactly what the server reports for a node as <code>parentUri</code> (the
+     * file the chain starts at, not the instantiated module's own source).
+     * </p>
+     *
+     * @param {string} baseUri file the chain starts at
+     * @param {string[]} instancePathSegments names below it (empty = the file node)
+     * @returns {Promise<HierarchyItem|undefined>} the node, or undefined
+     */
+    async findNode(baseUri, instancePathSegments) {
+        if (!baseUri) return undefined;
+        const target = instancePathSegments || [];
+
+        const topLevel = await this.getChildren(undefined);
+        const file = await this._findFileNode(topLevel, baseUri, 0);
+        if (!file) return undefined;
+
+        let node = file;
+        for (let depth = 0; depth < target.length; depth++) {
+            if (!node.hasChildren) return undefined;
+            const children = await this.getChildren(node);
+            const wanted = target[depth];
+            node = children.find((child) => child.label === wanted);
+            if (!node) return undefined;
+        }
+        return node;
+    }
+
+    /**
+     * Depth-first search for the node that addresses <code>baseUri</code>.
+     *
+     * <p>
+     * A file can be listed under any number of folder nodes, so the search
+     * descends through folders. It matches on <code>uri</code>, which is the
+     * file's own identity for both a file node and an instance's declaring file.
+     * </p>
+     *
+     * <p>
+     * The depth is bounded so a corrupt tree cannot make this run away.
+     * </p>
+     */
+    async _findFileNode(nodes, baseUri, depth) {
+        if (!nodes || depth > 32) return undefined;
+
+        for (const node of nodes) {
+            if (node.uri === baseUri) return node;
+        }
+        for (const node of nodes) {
+            // Only folders can contain the file; an instance's children are
+            // instances, which are found by the chain walk instead.
+            if (node.kind !== 'folder' || !node.hasChildren) continue;
+            const children = await this.getChildren(node);
+            const found = await this._findFileNode(children, baseUri, depth + 1);
+            if (found) return found;
+        }
+        return undefined;
+    }
+
+    /**
      * Maps the server's node descriptors onto HierarchyItems.
      *
      * Everything the tree needs (label, icon, contextValue, collapsible state,
@@ -698,6 +769,40 @@ function registerHierarchy(context, ensureClient, log, revealLog) {
             await vscode.env.clipboard.writeText(node.instancePath);
             vscode.window.setStatusBarMessage('Copied: ' + node.instancePath, 3000);
         })
+    );
+
+    // ---- select a node from outside the tree -----------------------------
+    //
+    // A server-described form can point at a place in the design (Connection
+    // Check: "this driver is in top.u_mid.u_leaf"). The row carries the tree's
+    // own addressing scheme - the file the chain starts at plus the instance
+    // names below it - and this command resolves that pair against the tree it
+    // already holds, expands the ancestors and selects the node.
+    //
+    // The resolution lives here and not in the form: the form must not know how
+    // the tree is built (that would be a second implementation of the hierarchy).
+    context.subscriptions.push(
+        vscode.commands.registerCommand('systemverilogLsp.selectHierarchyNode',
+            async (target) => {
+                if (!target || !target.uri) return;
+                try {
+                    const node = await provider.findNode(
+                        target.uri, target.instancePathSegments || []);
+                    if (!node) {
+                        provider.log('selectHierarchyNode: not found '
+                            + target.uri + ' / ' + (target.instancePathSegments || []).join('.'));
+                        vscode.window.setStatusBarMessage(
+                            'SystemVerilog LSP: the node is not in the hierarchy tree', 4000);
+                        return;
+                    }
+                    await view.reveal(node, { select: true, focus: false, expand: true });
+                    provider.log('selectHierarchyNode: revealed ' + node.label
+                        + (node.instancePath ? ' (' + node.instancePath + ')' : ''));
+                } catch (err) {
+                    provider.log('selectHierarchyNode ERROR: '
+                        + (err && err.stack ? err.stack : err));
+                }
+            })
     );
 
     // ---- file system operations (performed for the C# catalog) --------------

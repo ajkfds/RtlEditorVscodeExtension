@@ -131,6 +131,12 @@ async function showUiForm(deps, options) {
                     showMessage(action.message, action.severity);
                 } else if (action.kind === 'reveal') {
                     await reveal(action.uri, action.line, action.character);
+                } else if (action.kind === 'selectHierarchyNode') {
+                    // Select the node the row points at in the RTL Hierarchy.
+                    // The server sends the tree's own addressing scheme (base
+                    // file + instance path chain), so this only forwards it -
+                    // the tree knows how to resolve and expand it.
+                    await selectHierarchyNode(action.uri, action.instancePathSegments);
                 } else if (action.kind === 'closePanel') {
                     closeRequested = true;
                 }
@@ -185,6 +191,22 @@ async function reveal(uriString, line, character) {
     const position = new vscode.Position(line || 0, character || 0);
     editor.selection = new vscode.Selection(position, position);
     editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
+}
+
+/**
+ * Selects a node in the RTL Hierarchy view.
+ *
+ * The server sends the tree's own addressing scheme - the file the chain starts
+ * at plus the instance names below it - so this only forwards it. The hierarchy
+ * module owns the tree, so resolving / expanding / revealing stays there; the
+ * form must not know how the tree is built (it would be a second implementation
+ * of it).
+ */
+async function selectHierarchyNode(uriString, instancePathSegments) {
+    if (!uriString) return;
+    await vscode.commands.executeCommand(
+        'systemverilogLsp.selectHierarchyNode',
+        { uri: uriString, instancePathSegments: instancePathSegments || [] });
 }
 
 /** Shows a server-requested message. */

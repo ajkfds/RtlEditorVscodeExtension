@@ -224,6 +224,11 @@
         "category": "SystemVerilog Snippet"
       },
       {
+        "command": "systemverilogLsp.snippet.connectionCheckForm",
+        "title": "Connection Check (drivers / receivers)",
+        "category": "SystemVerilog Snippet"
+      },
+      {
         "command": "systemverilogLsp.snippet.applyKind",
         "title": "Apply a snippet by kind (wrapper-contributed snippets)",
         "category": "SystemVerilog Snippet"
@@ -378,6 +383,11 @@
           "command": "systemverilogLsp.snippet.portConnectionsForm",
           "when": "editorLangId == systemverilog || editorLangId == verilog",
           "group": "systemverilogSnippet@8"
+        },
+        {
+          "command": "systemverilogLsp.snippet.connectionCheckForm",
+          "when": "editorLangId == systemverilog || editorLangId == verilog",
+          "group": "systemverilogSnippet@9"
         },
         {
           "command": "systemverilogLsp.showToolMenu",
