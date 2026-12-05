@@ -513,12 +513,11 @@ Two things are worth knowing here:
 Open `RtlEditor2.code-workspace` in VS Code and press `F5`, choosing
 **Extension + Language Server**. This is a compound launch that starts:
 
-1. **Launch: SystemVerilog Language Server (C#)** — the server under the C#
-   debugger (breakpoints in the server work). It listens on
+1. **Launch: SystemVerilog Language Server (C#)** — the wrapper under the C#
+   debugger (breakpoints in either assembly work). It listens on
    `127.0.0.1:9250` (`--port 9250`).
-2. **Run Extension (connect to C# debug server) [compound only]** — the
-   Extension Development Host (TS/JS side), which connects to that server
-   instead of spawning one.
+2. **Run Extension (connect to C# server :9250)** — the Extension Development
+   Host (TS/JS side), which connects to that server instead of spawning one.
 
 **The second configuration only CONNECTS — it does not start the server.**
 Running it on its own is the usual cause of "the JS side debugs but C# does
@@ -531,8 +530,8 @@ could not connect to the debug server on 127.0.0.1:9250
 
 and then spawns the **published** server under `server/`. That is not the Debug
 build, so no C# breakpoint can bind. Use the compound (or start
-**Launch: SystemVerilog Language Server (C#)** first); the name carries the
-`[compound only]` suffix so the dropdown makes this obvious.
+**Launch: SystemVerilog Language Server (C#)** first); the entry's name says
+which port it connects to so the dropdown makes this obvious.
 
 The two talk over TCP instead of stdio: the launch configuration sets
 `SVLSP_SERVER_PORT=9250` in the extension host's environment, and
@@ -540,15 +539,25 @@ The two talk over TCP instead of stdio: the launch configuration sets
 spawning it. Without that variable the extension spawns the server as usual
 (stdio), which is what the packaged `.vsix` does.
 
-The same configurations (and the compound) are also defined in
-`vscode-extension/.vscode/launch.json`, so opening the `vscode-extension`
-folder directly and pressing `F5` works too. There, **Run Extension** spawns
-the server as usual and **Run Extension (connect to C# debug server)
-[compound only]** is the TCP variant used by the compound.
+### Where the launch files are (one copy each)
 
-`<repo root>/.vscode/launch.json` holds the same set for opening the repository
-**folder** (rather than the `.code-workspace` file); VS Code only reads a
-`.code-workspace`'s `launch` block when the workspace file itself is opened.
+| File | Purpose |
+|---|---|
+| `<repo>/.vscode/launch.json` | **The debug configurations.** The three scenarios below. Used when the repository folder or `RtlEditor2.code-workspace` is open. |
+| `RtlEditorVscodeExtension/.vscode/launch.json` | **The release check.** One plain **Run Extension** entry with no debug transport, so the extension behaves like an installed `.vsix`. |
+
+The same configurations used to be duplicated in three files (including a
+`launch` block inside `RtlEditor2.code-workspace`). The copies drifted - the port,
+the binary path and the entry names all diverged - so there is now exactly one
+debug file and `DebugLaunchConfigTests` fails if a second one appears.
+
+The three debug scenarios:
+
+| Entry | What it does |
+|---|---|
+| **Run Extension** | Extension only. It spawns the bundled wrapper from `server/` over stdio, exactly like a user's install - so **no C# breakpoints**. |
+| **Extension + Language Server** | One F5 starts the C# side under VS Code's debugger **and** the extension host. C# breakpoints bind. |
+| **Run Extension (connect to C# server :9250)** | Connect-only. Use it when the C# side is started elsewhere (Visual Studio, or a server you started by hand). |
 
 Notes:
 
@@ -602,8 +611,11 @@ connects), so only the "who launches the server" part changes:
    profile **Wrapper (debug with the VS Code extension)**
    (`SystemVerilogLanguageServerWrapper/Properties/launchSettings.json`) and
    press `F5`. It runs the wrapper with `--port 9250`.
-2. **VS Code**: open the `RtlEditorVscodeExtension` folder and press `F5` with
-   **Run Extension (C# server started from Visual Studio)**.
+2. **VS Code**: open the repository folder (or `RtlEditor2.code-workspace`) and
+   press `F5` with **Run Extension (connect to C# server :9250)**.
+
+   Connecting is the same job whichever process started the server, so there is
+   no separate "Visual Studio" entry: the connect-only configuration is it.
 
 > **Do not use the compound** in that situation: it would launch a *second*
 > server and the two would compete for `127.0.0.1:9250`. The second one reports
@@ -627,12 +639,12 @@ Notes:
   `SystemVerilogLanguageServerWrapper` process.
 - These properties are pinned by `DebugLaunchConfigTests`: the C# config launches
   the **wrapper**, both halves agree on the port, `stopAll` is `false`, the
-  connect half keeps its `[compound only]` name, `build-server` builds the
-  wrapper, and the connect budget stays long enough for a cold debug start.
-  A future edit that breaks the pairing fails there instead of in a debug
-  session. The Visual Studio workflow is pinned too: a launch profile that
-  passes `--port`, a stdio profile for pre-request breakpoints, and a VS Code
-  configuration named for that workflow using the same port.
+  connect-only entry names the port it connects to, `build-server` builds the
+  wrapper, the connect budget stays long enough for a cold debug start, and the
+  debug configurations exist in **one file only** (a second copy, or a `launch`
+  block in the `.code-workspace`, fails the build). The Visual Studio workflow is
+  pinned too: a launch profile that passes `--port` and a stdio profile for
+  pre-request breakpoints.
 
 ### Updating the bundled server
 
