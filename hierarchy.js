@@ -17,6 +17,19 @@
 const vscode = require('vscode');
 const path = require('path');
 
+// The server-described form view, loaded defensively: a failure here must not
+// stop the tree from working, only the rows that open a form (the Property row).
+// The same module `extension.js` uses for auto-connect, so a menu row's form is
+// rendered by ONE implementation - a second webview here would be exactly the
+// duplication the architecture note forbids.
+let uiView = null;
+let uiViewLoadError = null;
+try {
+    uiView = require('./uiView');
+} catch (err) {
+    uiViewLoadError = err;
+}
+
 // ---- native node menu ids (generated from the C# catalog) --------------
 //
 // The RTL Hierarchy context menu mixes two kinds of row:
@@ -963,6 +976,18 @@ function registerHierarchy(context, ensureClient, log, revealLog) {
             vscode.window.showInformationMessage('SystemVerilog LSP: ' + result.message);
             return;
         }
+
+        // A row that answers with a form (the Property row) says WHICH form to
+        // open; this only forwards the kind and the node description to
+        // rtl/ui/open, which is the same request the auto-connect and
+        // port-connection forms use. The rows, the keyboard model and the wire
+        // shape all come from the server, so nothing about the form is decided
+        // here.
+        if (result.formKind) {
+            await showNodeForm(result.formKind, result.node, result.title, provider);
+            return;
+        }
+
         if (result.clipboardText) {
             await vscode.env.clipboard.writeText(result.clipboardText);
             vscode.window.setStatusBarMessage('Copied: ' + result.clipboardText, 3000);
@@ -991,6 +1016,39 @@ function registerHierarchy(context, ensureClient, log, revealLog) {
             });
             await vscode.window.showTextDocument(doc, { preview: true });
             provider.log('node menu: ' + result.title + '\n' + result.text);
+        }
+    }
+
+    /**
+     * Opens a server-described form for the node a menu row was run on.
+     *
+     * <p>
+     * This is the SAME path the auto-connect snippet and the port-connection form
+     * take: the server describes the rows, the shared renderer paints them, and
+     * every interaction goes back as an event. The only thing this function does
+     * is forward the form kind and the node description - it decides nothing
+     * about what the form contains.
+     * </p>
+     *
+     * @param {string} formKind the rtl/ui/open kind the server asked for
+     * @param {any} node the node description the server echoed back
+     * @param {string} title the row's title, used for the panel caption
+     * @param {any} provider the hierarchy provider (client + log)
+     */
+    async function showNodeForm(formKind, node, title, provider) {
+        if (!uiView) {
+            provider.log('node form NOT opened: uiView.js is not available');
+            vscode.window.showErrorMessage(
+                'SystemVerilog LSP: the form view could not be loaded (see the log).');
+            return;
+        }
+        try {
+            await uiView.showUiForm(
+                { ensureClient: provider.ensureClient, log: provider.log },
+                { kind: formKind, node, title });
+        } catch (e) {
+            provider.log('node form ERROR (' + formKind + '): ' + (e && e.stack ? e.stack : e));
+            vscode.window.showErrorMessage('SystemVerilog LSP: opening the form failed (see the log).');
         }
     }
 

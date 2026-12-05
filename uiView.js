@@ -28,38 +28,59 @@ const uiRenderer = require('./uiRenderer');
  * @param {(msg: string) => void} deps.log log sink (OutputChannel)
  * @param {object} options
  * @param {string} options.kind form kind understood by the server
- *   ("autoConnect", "messages", "snippetForm")
+ *   ("autoConnect", "messages", "snippetForm", "nodeProperty")
  * @param {string} [options.snippet] snippet id, for kind "snippetForm"
+ * @param {any} [options.node] the node description, for kinds that describe a
+ *   hierarchy node instead of a caret position ("nodeProperty")
  * @param {{line: number, character: number}} [options.position] caret position
  */
 async function showUiForm(deps, options) {
-    const editor = vscode.window.activeTextEditor;
-    if (!editor) {
-        vscode.window.showWarningMessage('SystemVerilog LSP: open a SystemVerilog file first.');
-        return;
-    }
-    const doc = editor.document;
-    if (doc.languageId !== 'systemverilog' && doc.languageId !== 'verilog') {
-        vscode.window.showWarningMessage('SystemVerilog LSP: the active file is not SystemVerilog / Verilog.');
-        return;
-    }
+    // A node-scoped form describes a node, not a caret position, so it does not
+    // need an active editor: the RTL Hierarchy can be used with no file open.
+    const nodeScoped = !!options.node;
 
-    const position = options && options.position
-        ? options.position
-        : { line: editor.selection.active.line, character: editor.selection.active.character };
+    const editor = vscode.window.activeTextEditor;
+    // Null for a node-scoped form: there is no document to apply edits to, which
+    // the host-action loop below relies on.
+    let doc = null;
+    if (!nodeScoped) {
+        if (!editor) {
+            vscode.window.showWarningMessage('SystemVerilog LSP: open a SystemVerilog file first.');
+            return;
+        }
+        doc = editor.document;
+        if (doc.languageId !== 'systemverilog' && doc.languageId !== 'verilog') {
+            vscode.window.showWarningMessage('SystemVerilog LSP: the active file is not SystemVerilog / Verilog.');
+            return;
+        }
+    }
 
     let opened;
     try {
         const client = await deps.ensureClient();
-        const params = {
-            kind: options.kind,
-            textDocument: { uri: doc.uri.toString() },
-            position,
-        };
-        // Forward the form's own selector (a snippet id). It is what lets ONE
-        // form kind serve several snippets without the client knowing any of
-        // them: the server decides which rows the snippet has.
-        if (options.snippet) params.snippet = options.snippet;
+        const params = { kind: options.kind };
+
+        if (nodeScoped) {
+            // The server echoed this node description back from the menu
+            // invocation, so the form is opened for exactly the node the user
+            // right-clicked.
+            params.nodeKind = options.node.nodeKind;
+            params.uri = options.node.uri;
+            params.label = options.node.label;
+            params.instancePath = options.node.instancePath;
+            params.relativePath = options.node.relativePath;
+            params.fsPath = options.node.fsPath;
+        } else {
+            params.textDocument = { uri: editor.document.uri.toString() };
+            params.position = options.position
+                ? options.position
+                : { line: editor.selection.active.line, character: editor.selection.active.character };
+            // Forward the form's own selector (a snippet id). It is what lets ONE
+            // form kind serve several snippets without the client knowing any of
+            // them: the server decides which rows the snippet has.
+            if (options.snippet) params.snippet = options.snippet;
+        }
+
         opened = await client.request('rtl/ui/open', params);
     } catch (e) {
         deps.log('rtl/ui/open ERROR: ' + (e && e.stack ? e.stack : e));
@@ -125,6 +146,13 @@ async function showUiForm(deps, options) {
         for (const action of actions) {
             try {
                 if (action.kind === 'applyTextEdits') {
+                    // A node-scoped form (the Property row) never edits: it has no
+                    // document. Reporting it is better than writing into whatever
+                    // editor happens to be focused.
+                    if (!doc) {
+                        deps.log('form asked for an edit but has no document; ignored');
+                        continue;
+                    }
                     await applyTextEdits(doc.uri, action.edits || []);
                     deps.log('form applied: ' + (action.edits || []).length + ' edit(s)');
                 } else if (action.kind === 'showMessage') {
