@@ -590,12 +590,49 @@ Notes:
   If you rename the folder, update those variables too.
 - To debug only the extension, run **Run Extension** (the non-TCP one); it
   spawns the server itself and needs no other configuration.
+
+### Debugging the C# side in Visual Studio instead
+
+You can run the C# side from **Visual Studio** and the extension from VS Code.
+The transport is the same (the wrapper listens on `--port`, the extension
+connects), so only the "who launches the server" part changes:
+
+1. **Visual Studio**: open `RtlEditor2.sln`, set
+   `SystemVerilogLanguageServerWrapper` as the startup project, pick the launch
+   profile **Wrapper (debug with the VS Code extension)**
+   (`SystemVerilogLanguageServerWrapper/Properties/launchSettings.json`) and
+   press `F5`. It runs the wrapper with `--port 9250`.
+2. **VS Code**: open the `RtlEditorVscodeExtension` folder and press `F5` with
+   **Run Extension (C# server started from Visual Studio)**.
+
+> **Do not use the compound** in that situation: it would launch a *second*
+> server and the two would compete for `127.0.0.1:9250`. The second one reports
+> `could not listen on 127.0.0.1:9250` and exits, and the extension would then
+> connect to whichever server won.
+
+Notes:
+
+- Breakpoints work in **both** assemblies (`SystemVerilogLanguageServerWrapper`
+  and `SystemVerilogLanguageServer`): the wrapper references the server and runs
+  its LSP loop in-process, so Visual Studio loads both symbols.
+- Edit-and-continue does **not** work for the request handlers: they run inside
+  a hot message loop, and the process holds the port. Stop, rebuild, and press
+  `F5` again (the extension reconnects after a `Reload Window`).
+- The **Wrapper (stdio)** profile exists for breakpoints in code that runs
+  before the first LSP request (argument parsing, settings loading). It speaks
+  LSP on stdin/stdout, so nothing can talk to it interactively.
+- Alternative without launch profiles: start the wrapper from a terminal
+  (`dotnet run --project SystemVerilogLanguageServerWrapper -- --port 9250`),
+  then in Visual Studio use **Debug > Attach to Process** and pick the
+  `SystemVerilogLanguageServerWrapper` process.
 - These properties are pinned by `DebugLaunchConfigTests`: the C# config launches
   the **wrapper**, both halves agree on the port, `stopAll` is `false`, the
   connect half keeps its `[compound only]` name, `build-server` builds the
   wrapper, and the connect budget stays long enough for a cold debug start.
   A future edit that breaks the pairing fails there instead of in a debug
-  session.
+  session. The Visual Studio workflow is pinned too: a launch profile that
+  passes `--port`, a stdio profile for pre-request breakpoints, and a VS Code
+  configuration named for that workflow using the same port.
 
 ### Updating the bundled server
 

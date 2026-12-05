@@ -32,17 +32,57 @@
             "internalConsoleOptions": "openOnSessionStart"
         },
         {
-            // HALF OF A PAIR - do not start this on its own.
+            // Connects the extension host to a C# server that is ALREADY
+            // RUNNING. It does not start one.
             //
-            // This configuration only CONNECTS to a language server that the C#
-            // debugger has already launched (SVLSP_SERVER_PORT). It does not
-            // start one. Run it alone and the extension waits 4s, then spawns
-            // the PUBLISHED server under server/, so C# breakpoints never bind -
-            // which looks like "JS debugs, C# does not".
+            // Two ways to have that server:
+            //   a) this workspace's "Extension + Language Server" compound
+            //      (it launches "Launch: SystemVerilog Language Server (C#)"),
+            //   b) VISUAL STUDIO: press F5 there with the
+            //      "Wrapper (debug with the VS Code extension)" launch profile,
+            //      which runs the wrapper with `--port 9250`. Then start this
+            //      configuration here - and do NOT use the compound, or two
+            //      servers would compete for the port.
             //
-            // Use the "Extension + Language Server" compound, which starts
-            // "Launch: SystemVerilog Language Server (C#)" first.
+            // If nothing is listening, the extension waits (20 s), logs
+            // "debug transport unavailable, falling back to spawning the
+            // server", and spawns the PUBLISHED server under server/. That works
+            // but binds no C# breakpoint - which looks like "JS debugs, C#
+            // does not".
             "name": "Run Extension (connect to C# debug server) [compound only]",
+            "type": "extensionHost",
+            "request": "launch",
+            "args": [
+                "--extensionDevelopmentPath=${workspaceFolder}"
+            ],
+            "env": {
+                "SVLSP_SERVER_PORT": "9250"
+            },
+            "outFiles": [
+                "${workspaceFolder}/*.js"
+            ],
+            "sourceMaps": false,
+            "resolveSourceMapLocations": [
+                "${workspaceFolder}/*.js"
+            ],
+            "skipFiles": [
+                "${workspaceFolder}/server/**"
+            ],
+            "internalConsoleOptions": "openOnSessionStart"
+        },
+        {
+            // Same transport as the configuration above, named for the Visual
+            // Studio workflow so the dropdown says what to pick.
+            //
+            // Use this instead of the compound when the C# side is started from
+            // Visual Studio: press F5 in Visual Studio with the
+            // "Wrapper (debug with the VS Code extension)" launch profile
+            // (SystemVerilogLanguageServerWrapper/Properties/launchSettings.json),
+            // then start THIS configuration here.
+            //
+            // Picking the compound in that situation would launch a second
+            // server and the two would compete for 127.0.0.1:9250.
+            "name": "Run Extension (C# server started from Visual Studio)",
             "type": "extensionHost",
             "request": "launch",
             "args": [
