@@ -80,9 +80,10 @@ npm run check-hover-grammar      # fail if it is stale
 ```
 
 `npm run vsix` runs the generator before packaging, and `npm run
-check-hover-grammar` fails when the committed file is stale. (The former
-`HoverGrammarTests` project is not part of this repository; the script is the
-check that runs here.)
+check-hover-grammar` fails when the committed file is stale.
+`SystemVerilogLanguageServer.Tests/HoverGrammarTests` pins the same properties
+(stale file, un-contributed language, scope/colour mismatch, uncompilable
+regex).
 
 > The grammar is contributed for its own language id, deliberately **not** for
 > `systemverilog`: contributing a grammar for the editor language would take
@@ -377,10 +378,13 @@ npm run check-menu       # fails when either is out of date
 `scripts/generate-badge-icons.js` is now a thin wrapper around that C# generator;
 the geometry and colours live in one place only.
 
-`npm run check-menu` is the check that runs in this repository: it exits 1 when
-`package.json` (and the badge icons) no longer match the catalog. The former
-`HierarchyMenuManifestTests` / `HierarchyMenuManifestSyncTests` projects are not
-part of this repository.
+Two checks cover this, and both should stay green:
+
+- `npm run check-menu` exits 1 when `package.json` (and the badge icons) no
+  longer match the catalog;
+- `SystemVerilogLanguageServer.Tests/HierarchyMenuManifestTests` and
+  `HierarchyMenuManifestSyncTests` fail when `package.json`, `hierarchy.js` and
+  the catalog drift apart.
 
 #### `Show Menu...` fallback
 
@@ -661,15 +665,15 @@ Notes:
   (`dotnet run --project SystemVerilogLanguageServerWrapper -- --port 9250`),
   then in Visual Studio use **Debug > Attach to Process** and pick the
   `SystemVerilogLanguageServerWrapper` process.
-- These properties used to be pinned by `DebugLaunchConfigTests` (not part of
-  this repository). The invariants are still the ones to keep: the C# config
+- These properties are pinned by
+  `SystemVerilogLanguageServer.Tests/DebugLaunchConfigTests`: the C# config
   launches the **wrapper**, both halves agree on the port, `stopAll` is `false`,
   the connect-only entry names the port it connects to, `build-server` builds the
   wrapper, the connect budget stays long enough for a cold debug start, and the
   debug configurations exist in **one file only** (a second copy, or a `launch`
-  block in the `.code-workspace`, is how the port and binary path drift apart).
-  The Visual Studio workflow needs a launch profile that passes `--port` and a
-  stdio profile for pre-request breakpoints.
+  block in the `.code-workspace`, fails the test). The Visual Studio workflow is
+  pinned too: a launch profile that passes `--port` and a stdio profile for
+  pre-request breakpoints.
 
 ### Updating the bundled server
 
