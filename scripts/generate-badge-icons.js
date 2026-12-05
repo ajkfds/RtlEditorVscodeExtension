@@ -37,7 +37,10 @@ const path = require('path');
 const extDir = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(extDir, '..');
 const manifestPath = path.join(extDir, 'package.json');
-const csproj = path.join(repoRoot, 'SystemVerilogLanguageServer', 'SystemVerilogLanguageServer.csproj');
+// The wrapper is the binary the extension spawns, so it is also the one that
+// must write the generated artefacts (icons live in the same command as the
+// menu manifest).
+const csproj = path.join(repoRoot, 'SystemVerilogLanguageServerWrapper', 'SystemVerilogLanguageServerWrapper.csproj');
 
 const checkOnly = process.argv.slice(2).includes('--check');
 
@@ -50,6 +53,8 @@ function fail(message, hint) {
 if (!fs.existsSync(manifestPath)) fail('package.json was not found: ' + manifestPath);
 
 const candidates = [
+    path.join(repoRoot, 'SystemVerilogLanguageServerWrapper', 'bin', 'Release', 'net10.0', 'SystemVerilogLanguageServerWrapper.dll'),
+    path.join(repoRoot, 'SystemVerilogLanguageServerWrapper', 'bin', 'Debug', 'net10.0', 'SystemVerilogLanguageServerWrapper.dll'),
     path.join(repoRoot, 'SystemVerilogLanguageServer', 'bin', 'Release', 'net10.0', 'SystemVerilogLanguageServer.dll'),
     path.join(repoRoot, 'SystemVerilogLanguageServer', 'bin', 'Debug', 'net10.0', 'SystemVerilogLanguageServer.dll'),
 ];

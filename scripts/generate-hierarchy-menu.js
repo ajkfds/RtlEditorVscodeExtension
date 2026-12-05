@@ -27,7 +27,11 @@ const path = require('path');
 const extDir = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(extDir, '..');
 const manifestPath = path.join(extDir, 'package.json');
-const csproj = path.join(repoRoot, 'SystemVerilogLanguageServer', 'SystemVerilogLanguageServer.csproj');
+// The WRAPPER generates the manifest: it is the binary that knows the user's
+// wrapper.settings.yaml, and its rows only reach package.json if the thing that
+// writes the file can see them. Running the bare server here would silently
+// leave a wrapper's rows out of the native menu.
+const csproj = path.join(repoRoot, 'SystemVerilogLanguageServerWrapper', 'SystemVerilogLanguageServerWrapper.csproj');
 
 const checkOnly = process.argv.slice(2).includes('--check');
 
@@ -46,6 +50,10 @@ if (!fs.existsSync(manifestPath)) {
 // rebuilt as part of `npm run package` anyway, and `--check` is meant to be cheap
 // enough to run on its own.
 const candidates = [
+    path.join(repoRoot, 'SystemVerilogLanguageServerWrapper', 'bin', 'Release', 'net10.0', 'SystemVerilogLanguageServerWrapper.dll'),
+    path.join(repoRoot, 'SystemVerilogLanguageServerWrapper', 'bin', 'Debug', 'net10.0', 'SystemVerilogLanguageServerWrapper.dll'),
+    path.join(extDir, 'server', 'SystemVerilogLanguageServerWrapper.dll'),
+    // pre-wrapper bundles / builds: still able to write the built-in rows
     path.join(repoRoot, 'SystemVerilogLanguageServer', 'bin', 'Release', 'net10.0', 'SystemVerilogLanguageServer.dll'),
     path.join(repoRoot, 'SystemVerilogLanguageServer', 'bin', 'Debug', 'net10.0', 'SystemVerilogLanguageServer.dll'),
     path.join(extDir, 'server', 'SystemVerilogLanguageServer.dll'),

@@ -394,13 +394,24 @@ function resolveDebugServerCommand(context) {
     const root = context ? context.extensionUri : null;
     if (!root) return null;
 
+    // The wrapper first: it is the binary the extension runs everywhere else, so
+    // a debug session must exercise the same code path (settings + contributed
+    // menu rows). The bare server is kept as a fallback so an older checkout
+    // still debugs.
     const candidates = [
+        // <repo>/SystemVerilogLanguageServerWrapper/bin/Debug/net10.0/...
+        vscode.Uri.joinPath(root, '..', 'SystemVerilogLanguageServerWrapper', 'bin', 'Debug', 'net10.0',
+            'SystemVerilogLanguageServerWrapper.exe').fsPath,
+        vscode.Uri.joinPath(root, '..', 'SystemVerilogLanguageServerWrapper', 'bin', 'Debug', 'net10.0',
+            'SystemVerilogLanguageServerWrapper.dll').fsPath,
+        // a BaseOutputPath override, e.g. obj/tmpbuild (used when bin/ is locked)
+        vscode.Uri.joinPath(root, '..', 'SystemVerilogLanguageServerWrapper', 'obj', 'tmpbuild', 'Debug', 'net10.0',
+            'SystemVerilogLanguageServerWrapper.exe').fsPath,
         // <repo>/SystemVerilogLanguageServer/bin/Debug/net10.0/...
         vscode.Uri.joinPath(root, '..', 'SystemVerilogLanguageServer', 'bin', 'Debug', 'net10.0',
             'SystemVerilogLanguageServer.exe').fsPath,
         vscode.Uri.joinPath(root, '..', 'SystemVerilogLanguageServer', 'bin', 'Debug', 'net10.0',
             'SystemVerilogLanguageServer.dll').fsPath,
-        // a BaseOutputPath override, e.g. obj/tmpbuild (used when bin/ is locked)
         vscode.Uri.joinPath(root, '..', 'SystemVerilogLanguageServer', 'obj', 'tmpbuild', 'Debug', 'net10.0',
             'SystemVerilogLanguageServer.exe').fsPath,
     ];
@@ -412,6 +423,21 @@ function resolveDebugServerCommand(context) {
             : { command: candidate, args: [] };
     }
     return null;
+}
+
+/**
+ * The `--settings` argument for the wrapper, from the
+ * `systemverilogLsp.wrapperSettings` setting.
+ *
+ * The wrapper searches for wrapper.settings.yaml on its own, so this is only
+ * needed to point every workspace at one shared file. It is passed as an
+ * argument rather than an environment variable so a debug launch (which starts
+ * the binary directly) behaves the same as a spawned one.
+ */
+function wrapperSettingsArgs() {
+    const config = vscode.workspace.getConfiguration('systemverilogLsp');
+    const settingsPath = config.get('wrapperSettings', '');
+    return settingsPath ? ['--settings', settingsPath] : [];
 }
 
 function resolveServerCommand(context) {
@@ -427,6 +453,13 @@ function resolveServerCommand(context) {
         // publish folder) are also tried so F5 debugging keeps working. Falling
         // back to `dotnet run` would execute bin/Debug, which is often stale (a
         // running server keeps the DLL locked, so the rebuild silently fails).
+        // The wrapper is the binary the extension ships and runs: it configures
+        // the server from wrapper.settings.yaml and adds the menu rows the user
+        // defined, then serves the same LSP protocol. The bare server is still
+        // accepted (an older bundle, or a user pointing serverPath at it), so
+        // upgrading the extension cannot break a working install.
+        const wrapperExe = 'SystemVerilogLanguageServerWrapper.exe';
+        const wrapperNoExt = 'SystemVerilogLanguageServerWrapper';
         const exe = 'SystemVerilogLanguageServer.exe';
         const noExt = 'SystemVerilogLanguageServer';
         // A publish is RID specific (the managed DLLs, the .deps.json and the
@@ -441,14 +474,24 @@ function resolveServerCommand(context) {
         const platformServerDir = isLinux ? 'server-linux-x64' : 'server';
         const otherServerDir = isLinux ? 'server' : 'server-linux-x64';
         const candidates = [
-            // bundled server (packaged .vsix) for this platform
+            // bundled wrapper (packaged .vsix) for this platform
+            vscode.Uri.joinPath(context.extensionUri, platformServerDir, wrapperExe).fsPath,
+            vscode.Uri.joinPath(context.extensionUri, platformServerDir, wrapperNoExt).fsPath,
+            // bundled server of this platform (a bundle built before the wrapper
+            // existed; still served, just without the wrapper's additions)
             vscode.Uri.joinPath(context.extensionUri, platformServerDir, exe).fsPath,
             vscode.Uri.joinPath(context.extensionUri, platformServerDir, noExt).fsPath,
-            // bundled server of the other platform (kept last: only useful when
+            // bundled bundle of the other platform (kept last: only useful when
             // the RID-specific folder was not built yet)
+            vscode.Uri.joinPath(context.extensionUri, otherServerDir, wrapperExe).fsPath,
+            vscode.Uri.joinPath(context.extensionUri, otherServerDir, wrapperNoExt).fsPath,
             vscode.Uri.joinPath(context.extensionUri, otherServerDir, exe).fsPath,
             vscode.Uri.joinPath(context.extensionUri, otherServerDir, noExt).fsPath,
             // development: publish folder inside / next to the repo
+            vscode.Uri.joinPath(context.extensionUri, 'SystemVerilogLanguageServerWrapper', 'publish', wrapperExe).fsPath,
+            vscode.Uri.joinPath(context.extensionUri, 'SystemVerilogLanguageServerWrapper', 'publish', wrapperNoExt).fsPath,
+            vscode.Uri.joinPath(context.extensionUri, '..', 'SystemVerilogLanguageServerWrapper', 'publish', wrapperExe).fsPath,
+            vscode.Uri.joinPath(context.extensionUri, '..', 'SystemVerilogLanguageServerWrapper', 'publish', wrapperNoExt).fsPath,
             vscode.Uri.joinPath(context.extensionUri, 'SystemVerilogLanguageServer', 'publish', exe).fsPath,
             vscode.Uri.joinPath(context.extensionUri, 'SystemVerilogLanguageServer', 'publish', noExt).fsPath,
             vscode.Uri.joinPath(context.extensionUri, '..', 'SystemVerilogLanguageServer', 'publish', exe).fsPath,
@@ -476,16 +519,18 @@ function resolveServerCommand(context) {
         } catch (e) {
             logLine('server binary: ' + serverPath + ' (stat failed: ' + e + ')');
         }
-        return { command: serverPath, args: [] };
+        return { command: serverPath, args: wrapperSettingsArgs() };
     }
 
     const projectCandidates = [
+        vscode.Uri.joinPath(context.extensionUri, 'SystemVerilogLanguageServerWrapper', 'SystemVerilogLanguageServerWrapper.csproj').fsPath,
+        vscode.Uri.joinPath(context.extensionUri, '..', 'SystemVerilogLanguageServerWrapper', 'SystemVerilogLanguageServerWrapper.csproj').fsPath,
         vscode.Uri.joinPath(context.extensionUri, 'SystemVerilogLanguageServer', 'SystemVerilogLanguageServer.csproj').fsPath,
         vscode.Uri.joinPath(context.extensionUri, '..', 'SystemVerilogLanguageServer', 'SystemVerilogLanguageServer.csproj').fsPath,
     ];
     for (const candidate of projectCandidates) {
         if (require('fs').existsSync(candidate)) {
-            return { command: 'dotnet', args: ['run', '--project', candidate] };
+            return { command: 'dotnet', args: ['run', '--project', candidate].concat(wrapperSettingsArgs()) };
         }
     }
 
@@ -659,9 +704,10 @@ function createSpawnedClient(preferDebugBuild) {
         return {
             client: null,
             spawnFailed: Promise.reject(new Error(
-                'server executable not found. The extension expects a bundled server under ' +
+                'server executable not found. The extension expects a bundled wrapper under ' +
                 '<extension>/server/ (Windows) or <extension>/server-linux-x64/ (Linux) ' +
-                '(or set "systemverilogLsp.serverPath" to a published SystemVerilogLanguageServer binary). ' +
+                '(SystemVerilogLanguageServerWrapper, or a plain SystemVerilogLanguageServer binary), ' +
+                'or set "systemverilogLsp.serverPath" to a published binary. ' +
                 'To build it: update-server.bat (Windows) / update-server.sh (linux-x64)'
             )),
         };
@@ -832,6 +878,10 @@ function wireClient(client, spawnFailed) {
         spawnFailed,
     ]).then((result) => {
         logLine('initialize succeeded');
+        // Ask the wrapper which contributed tool rows map to which commands. The
+        // answer comes from the same binary, so it always matches the settings
+        // that binary loaded - the extension never keeps a second copy.
+        loadWrapperToolCommands(resolveServerCommand(getContext()));
         // Adopt the server's semantic-token legend instead of keeping a copy
         // here: the token type order is defined once, on the C# side.
         try {
@@ -1918,6 +1968,53 @@ const TOOL_MENU_COMMANDS = {
     toLower: 'editor.action.transformToLowercase',
 };
 
+/**
+ * Rows the wrapper contributed from wrapper.settings.yaml (id → command).
+ *
+ * The settings file is the single source: this map is filled from the wrapper
+ * at startup instead of being kept in sync by hand here. A row whose id is in
+ * this map is run by the command it names; a contributed row with no command is
+ * never offered (the server already reports it as unavailable).
+ */
+let wrapperToolCommands = {};
+
+/**
+ * Asks the wrapper which contributed tool ids map to which VS Code commands.
+ *
+ * Runs `--wrapper-tool-commands` on the SAME binary the session uses, so the
+ * answer always matches the settings that binary loaded. A failure is not fatal:
+ * the built-in tools keep working and only the contributed rows are missing.
+ */
+function loadWrapperToolCommands(server) {
+    if (!server || !server.command) return;
+    try {
+        const { spawnSync } = require('child_process');
+        const result = spawnSync(server.command, (server.args || []).concat('--wrapper-tool-commands'), {
+            encoding: 'utf8',
+            timeout: 20000,
+        });
+        if (result.status !== 0 || !result.stdout) {
+            logLine('wrapper tool commands: none (' + (result.stderr || result.status) + ')');
+            return;
+        }
+        const parsed = JSON.parse(result.stdout);
+        if (parsed && typeof parsed === 'object') {
+            wrapperToolCommands = parsed;
+            logLine('wrapper tool commands: ' + Object.keys(parsed).length + ' row(s)');
+        }
+    } catch (e) {
+        logLine('wrapper tool commands could not be read: ' + (e && e.message ? e.message : e));
+    }
+}
+
+/** The command that runs a tool row, or null when nothing can run it. */
+function toolCommandFor(id) {
+    if (Object.prototype.hasOwnProperty.call(wrapperToolCommands, id)) {
+        return wrapperToolCommands[id];
+    }
+    return TOOL_MENU_COMMANDS[id];
+}
+
 /** Shows the tool menu (the Shift+Space list) as a QuickPick. */
 async function showToolMenu() {
     const editor = vscode.window.activeTextEditor;
@@ -1960,7 +2057,7 @@ async function showToolMenu() {
 
     const items = [];
     for (const entry of result.entries) {
-        const command = TOOL_MENU_COMMANDS[entry.id];
+        const command = toolCommandFor(entry.id);
         // A row with neither a command nor server-side availability cannot be
         // run here at all, so it is not offered.
         if (!command) continue;
@@ -1995,7 +2092,7 @@ async function showToolMenu() {
         return;
     }
 
-    const command = TOOL_MENU_COMMANDS[picked.toolId];
+    const command = toolCommandFor(picked.toolId);
     if (!command) return;
 
     logLine('tool menu: ' + picked.toolId + ' -> ' + command);

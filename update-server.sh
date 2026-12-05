@@ -74,8 +74,11 @@ EXITCODE=0
 EXT_DIR=$(cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(cd -- "$EXT_DIR/.." && pwd)
 SERVER_DIR="$EXT_DIR/server-linux-x64"
-CSPROJ="$REPO_ROOT/SystemVerilogLanguageServer/SystemVerilogLanguageServer.csproj"
-SERVER_EXE="$SERVER_DIR/SystemVerilogLanguageServer"
+# The wrapper is what the extension spawns (it configures the server from
+# wrapper.settings.yaml and adds menu rows). It references the server, so one
+# publish produces both assemblies side by side.
+CSPROJ="$REPO_ROOT/SystemVerilogLanguageServerWrapper/SystemVerilogLanguageServerWrapper.csproj"
+SERVER_EXE="$SERVER_DIR/SystemVerilogLanguageServerWrapper"
 
 RID=linux-x64
 
@@ -107,7 +110,7 @@ echo " host      : $(uname -s 2>/dev/null || echo unknown)$( [ "$HOST_IS_WINDOWS
 echo
 
 if [ ! -f "$CSPROJ" ]; then
-    echo "[ERROR] server project not found:"
+    echo "[ERROR] wrapper project not found:"
     echo "        $CSPROJ"
     echo "        Run this script from inside the RtlEditor2 repository."
     exit 1
@@ -271,6 +274,15 @@ verify() {
         return
     fi
 
+    # The wrapper references the server, so both must be present: a bundle with
+    # only one of them starts but answers nothing.
+    if [ ! -f "$SERVER_DIR/SystemVerilogLanguageServer.dll" ]; then
+        echo "[ERROR] $SERVER_DIR/SystemVerilogLanguageServer.dll was not produced."
+        echo "        The wrapper cannot start without it."
+        EXITCODE=1
+        return
+    fi
+
     # The apphost must be a Linux ELF binary. Publishing a win-x64 build into
     # this folder by mistake produces a PE ("MZ") file that cannot start on
     # Linux at all, and the only symptom in VS Code is a spawn error.
@@ -310,7 +322,7 @@ verify() {
     # --selftest needs to execute the ELF, which is impossible on Windows.
     if [ "$HOST_IS_WINDOWS" = "1" ]; then
         echo "  selftest: skipped (cross-compiled on $(uname -s); run it on Linux)"
-        echo "            ./server-linux-x64/SystemVerilogLanguageServer --selftest"
+        echo "            ./server-linux-x64/SystemVerilogLanguageServerWrapper --selftest"
         # The executable bit is a POSIX permission and is NOT set by a Windows
         # cross-publish (nor preserved by zip / .vsix packaging). Record it here
         # so the missing bit is not mistaken for a broken build.
@@ -319,9 +331,9 @@ verify() {
     else
         echo "  selftest:"
         if "$SERVER_EXE" --selftest >/dev/null 2>&1; then
-            echo "  [ok] the server answers LSP requests"
+            echo "  [ok] the wrapper answers LSP requests"
         else
-            echo "  [warn] --selftest failed; the server may not start in VS Code"
+            echo "  [warn] --selftest failed; the extension may not start in VS Code"
         fi
     fi
 
@@ -331,9 +343,11 @@ verify() {
     # Not fatal - the server itself is fine - but the symptom is "the menu did
     # not change" with nothing in any log, so say it here.
     echo "  menu manifest:"
-    # The generator lives in the Windows/Debug server assembly, not in the
-    # linux-x64 bundle (which cannot be executed on a Windows host).
-    MANIFEST_SERVER="$REPO_ROOT/SystemVerilogLanguageServer/bin/Debug/net10.0/SystemVerilogLanguageServer.dll"
+    # The generator lives in the Windows/Debug assembly, not in the linux-x64
+    # bundle (which cannot be executed on a Windows host). The WRAPPER is used so
+    # that the rows it contributes from wrapper.settings.yaml are included - the
+    # bare server does not know them.
+    MANIFEST_SERVER="$REPO_ROOT/SystemVerilogLanguageServerWrapper/bin/Debug/net10.0/SystemVerilogLanguageServerWrapper.dll"
     if [ -f "$MANIFEST_SERVER" ]; then
         if dotnet "$MANIFEST_SERVER" --check-hierarchy-menu-manifest "$EXT_DIR/package.json" >/dev/null 2>&1; then
             echo "  [ok] package.json matches the C# menu catalog"

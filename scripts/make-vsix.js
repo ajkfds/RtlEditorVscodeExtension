@@ -151,16 +151,24 @@ if (skipBundle) {
 // 3. sanity check the bundle
 // ---------------------------------------------------------------------------
 
-step('verifying the bundled server answers --selftest');
+step('verifying the bundled wrapper answers --selftest');
+// The wrapper is what the extension spawns, so the smoke test must exercise it
+// (it also proves the server assemblies it references were published next to
+// it). Falling back to the bare server keeps a pre-wrapper bundle packageable.
+const wrapperDll = path.join(serverDir, 'SystemVerilogLanguageServerWrapper.dll');
 const serverDll = path.join(serverDir, 'SystemVerilogLanguageServer.dll');
-if (!fs.existsSync(serverDll)) {
-    fail('the bundled server is missing: ' + serverDll);
+const selftestTarget = fs.existsSync(wrapperDll) ? wrapperDll : serverDll;
+if (!fs.existsSync(selftestTarget)) {
+    fail('the bundled server is missing: ' + wrapperDll + ' / ' + serverDll);
 }
-const selftest = spawnSync('dotnet', [serverDll, '--selftest'], {
+if (!fs.existsSync(wrapperDll)) {
+    console.warn('  [WARN] the bundle has no wrapper; the extension will run the bare server');
+}
+const selftest = spawnSync('dotnet', [selftestTarget, '--selftest'], {
     cwd: extDir, stdio: 'pipe', encoding: 'utf8',
 });
 if (selftest.status !== 0) {
-    fail(`the bundled server failed --selftest (exit ${selftest.status})`,
+    fail(`the bundled binary failed --selftest (exit ${selftest.status})`,
         (selftest.stderr || '').split('\n').slice(0, 5).join('\n        '));
 }
 if (!/semanticTokensProvider/.test(selftest.stdout || '')) {

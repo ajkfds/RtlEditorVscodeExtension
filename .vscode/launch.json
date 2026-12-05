@@ -81,12 +81,16 @@
             // the failure is impossible to diagnose from the logs.
             // Build the server separately ("Terminal > Run Build Task >
             // build-server") before starting the debug session.
-            "program": "${workspaceFolder}/../SystemVerilogLanguageServer/bin/Debug/net10.0/SystemVerilogLanguageServer.dll",
+            // The WRAPPER, not the bare server: it is the binary the extension
+            // spawns, so a debug session exercises the same code path (settings
+            // plus the menu rows they contribute). The wrapper references the
+            // server, so a breakpoint in either assembly binds.
+            "program": "${workspaceFolder}/../SystemVerilogLanguageServerWrapper/bin/Debug/net10.0/SystemVerilogLanguageServerWrapper.dll",
             "args": [
                 "--port",
                 "9250"
             ],
-            "cwd": "${workspaceFolder}/../SystemVerilogLanguageServer",
+            "cwd": "${workspaceFolder}/../SystemVerilogLanguageServerWrapper",
             "console": "internalConsole",
             "stopAtEntry": false,
             "env": {

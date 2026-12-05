@@ -46,8 +46,11 @@ set "EXT_DIR=%~dp0"
 if "%EXT_DIR:~-1%"=="\" set "EXT_DIR=%EXT_DIR:~0,-1%"
 for %%I in ("%EXT_DIR%\..") do set "REPO_ROOT=%%~fI"
 set "SERVER_DIR=%EXT_DIR%\server"
-set "CSPROJ=%REPO_ROOT%\SystemVerilogLanguageServer\SystemVerilogLanguageServer.csproj"
-set "SERVER_EXE=%SERVER_DIR%\SystemVerilogLanguageServer.dll"
+rem The wrapper is what the extension spawns (it configures the server from
+rem wrapper.settings.yaml and adds menu rows). It references the server, so one
+rem publish produces both assemblies side by side.
+set "CSPROJ=%REPO_ROOT%\SystemVerilogLanguageServerWrapper\SystemVerilogLanguageServerWrapper.csproj"
+set "SERVER_EXE=%SERVER_DIR%\SystemVerilogLanguageServerWrapper.dll"
 
 echo ============================================================
 echo  RtlEditor2 - bundled language server update
@@ -58,7 +61,7 @@ echo  server    : %SERVER_DIR%
 echo.
 
 if not exist "%CSPROJ%" (
-    echo [ERROR] server project not found:
+    echo [ERROR] wrapper project not found:
     echo         %CSPROJ%
     echo         Run this script from inside the RtlEditor2 repository.
     set "EXITCODE=1"
@@ -272,6 +275,14 @@ if not exist "%SERVER_EXE%" (
     set "EXITCODE=1"
     goto :eof
 )
+rem The wrapper references the server, so both must be present: a bundle with
+rem only one of them starts but answers nothing.
+if not exist "%SERVER_DIR%\SystemVerilogLanguageServer.dll" (
+    echo [ERROR] %SERVER_DIR%\SystemVerilogLanguageServer.dll was not produced.
+    echo         The wrapper cannot start without it.
+    set "EXITCODE=1"
+    goto :eof
+)
 
 rem The point of this script is a small folder, so fail loudly when the prune
 rem did not actually happen (a leftover .playwright, a *.pdb or a foreign
@@ -295,9 +306,9 @@ if "!LEFTOVER!"=="1" (
 echo   selftest:
 dotnet "%SERVER_EXE%" --selftest >nul 2>nul
 if "%ERRORLEVEL%"=="0" (
-    echo   [ok] the server answers LSP requests
+    echo   [ok] the wrapper answers LSP requests
 ) else (
-    echo   [warn] --selftest failed; the server may not start in VS Code
+    echo   [warn] --selftest failed; the extension may not start in VS Code
 )
 goto :eof
 

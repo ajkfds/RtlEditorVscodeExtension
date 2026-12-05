@@ -299,11 +299,15 @@ npm run check-menu        # exit 1 when package.json is stale
 Equivalently, without node:
 
 ```bash
-dotnet SystemVerilogLanguageServer/bin/Debug/net10.0/SystemVerilogLanguageServer.dll \
+dotnet SystemVerilogLanguageServerWrapper/bin/Debug/net10.0/SystemVerilogLanguageServerWrapper.dll \
     --write-hierarchy-menu-manifest RtlEditorVscodeExtension/package.json
-dotnet SystemVerilogLanguageServer/bin/Debug/net10.0/SystemVerilogLanguageServer.dll \
+dotnet SystemVerilogLanguageServerWrapper/bin/Debug/net10.0/SystemVerilogLanguageServerWrapper.dll \
     --check-hierarchy-menu-manifest RtlEditorVscodeExtension/package.json
 ```
+
+The **wrapper** runs the generator, not the bare server: the wrapper is what
+knows `wrapper.settings.yaml`, and the rows it contributes from that file only
+reach `package.json` if the process writing the file can see them.
 
 Only the blocks the generator owns are touched: generated `commands` (ids under
 `systemverilogLsp.hierarchy.`), all of `submenus`, and the generated rows plus the
@@ -484,7 +488,23 @@ under `vscode-extension/` and reference it from `package.json`:
 
 | Setting | Description |
 |---|---|
-| `systemverilogLsp.serverPath` | Path to a specific `SystemVerilogLanguageServer` executable. Leave empty to use the bundled server under the extension's `server/` folder. |
+| `systemverilogLsp.serverPath` | Path to the language server executable. Leave empty to use the bundled `SystemVerilogLanguageServerWrapper` under the extension's `server/` folder. |
+| `systemverilogLsp.wrapperSettings` | Path to a `wrapper.settings.yaml`. Leave empty to use the wrapper's own search (next to the executable, then `%APPDATA%/RtlEditor2`). Set this to share one settings file across workspaces. |
+
+## Configuring and extending the server (wrapper)
+
+The extension spawns `SystemVerilogLanguageServerWrapper`, which configures the
+language server and adds menu rows **without the server being rebuilt**. See
+[`SystemVerilogLanguageServerWrapper/README.md`](../SystemVerilogLanguageServerWrapper/README.md)
+for the settings format.
+
+Two things are worth knowing here:
+
+- A settings row shows up **immediately** in the RTL Hierarchy's `Show Menu…`
+  QuickPick, but the **native right-click menu** also needs `npm run
+  generate-menu` (VS Code reads `contributes` once at load time).
+- A wrapper with no settings file behaves **exactly** like the bare server, so
+  the wrapper is safe to ship even when nobody configures it.
 
 ## Development (F5)
 
@@ -533,7 +553,7 @@ the server as usual and **Run Extension (connect to C# debug server)
 Notes:
 
 - Run the `build-server` task (`Ctrl+Shift+B`,
-  `dotnet build SystemVerilogLanguageServer/SystemVerilogLanguageServer.csproj`)
+  `dotnet build SystemVerilogLanguageServerWrapper/SystemVerilogLanguageServerWrapper.csproj`)
   before the session. It is deliberately **not** a `preLaunchTask`: a failing
   build (DLL locked by a running server / lingering testhost) would abort the
   whole compound launch, and the extension host then dies with exit code 134
@@ -562,8 +582,9 @@ Notes:
 
 ### Updating the bundled server
 
-The extension spawns the copy under `server/`, so **any C# change needs that
-folder rebuilt**. Use the batch file:
+The extension spawns the copy under `server/` (the **wrapper**, with the server
+assemblies next to it), so **any C# change needs that folder rebuilt**. Use the
+batch file:
 
 ```bat
 update-server.bat              :: empty server\, publish, prune, selftest
@@ -598,7 +619,7 @@ folder. `server/` stays the Windows bundle; the Linux one is built into
 It publishes with
 
 ```
-dotnet publish SystemVerilogLanguageServer/SystemVerilogLanguageServer.csproj \
+dotnet publish SystemVerilogLanguageServerWrapper/SystemVerilogLanguageServerWrapper.csproj \
     -c Release -r linux-x64 --self-contained true -o RtlEditorVscodeExtension/server-linux-x64 \
     -p:DebugType=None -p:DebugSymbols=false -p:CopyOutputSymbolsToPublishDirectory=false
 ```
@@ -666,12 +687,12 @@ performs the same three steps (plus the `.vsix` build).
 
 ### Spawning a published server
 
-For development the extension also looks for a server published at
-`SystemVerilogLanguageServer/publish/` (inside or next to the extension folder),
-so you can run:
+For development the extension also looks for a wrapper published at
+`SystemVerilogLanguageServerWrapper/publish/` (inside or next to the extension
+folder), falling back to `SystemVerilogLanguageServer/publish/`, so you can run:
 
 ```bash
-dotnet publish SystemVerilogLanguageServer/SystemVerilogLanguageServer.csproj -c Release -o SystemVerilogLanguageServer/publish
+dotnet publish SystemVerilogLanguageServerWrapper/SystemVerilogLanguageServerWrapper.csproj -c Release -o SystemVerilogLanguageServerWrapper/publish
 ```
 
 ## License

@@ -559,7 +559,12 @@
         "systemverilogLsp.serverPath": {
           "type": "string",
           "default": "",
-          "description": "Path to a SystemVerilogLanguageServer executable. Leave empty to use the server bundled under the extension's 'server' folder."
+          "description": "Path to the language server executable. Leave empty to use the bundled SystemVerilogLanguageServerWrapper under the extension's 'server' folder. The wrapper reads wrapper.settings.yaml (next to itself, in %APPDATA%/RtlEditor2, or at $SVLSP_WRAPPER_SETTINGS) to tune the server and add menu rows without rebuilding it."
+        },
+        "systemverilogLsp.wrapperSettings": {
+          "type": "string",
+          "default": "",
+          "description": "Path to a wrapper.settings.yaml. Leave empty to use the wrapper's own search (next to the executable, then %APPDATA%/RtlEditor2). Set this to keep one settings file for every workspace."
         }
       }
     }

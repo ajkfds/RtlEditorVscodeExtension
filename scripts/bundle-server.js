@@ -19,7 +19,10 @@ const path = require('path');
 
 const extDir = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(extDir, '..');
-const csproj = path.join(repoRoot, 'SystemVerilogLanguageServer', 'SystemVerilogLanguageServer.csproj');
+// Publish the WRAPPER: it is the binary the extension spawns, and it references
+// the server, so a publish of the wrapper also produces the server assemblies
+// (they land side by side in the same folder).
+const csproj = path.join(repoRoot, 'SystemVerilogLanguageServerWrapper', 'SystemVerilogLanguageServerWrapper.csproj');
 const publishOut = path.join(extDir, 'server');
 
 if (!fs.existsSync(csproj)) {
@@ -101,4 +104,15 @@ function prune() {
 }
 
 const pruned = prune();
-console.log(`bundled server into ${publishOut} (pruned ${pruned} entries)`);
+
+// A publish that silently produced only one of the two assemblies would ship a
+// bundle where every feature does nothing (the extension spawns a binary that
+// cannot start), and nothing would report it. Check both here.
+const required = ['SystemVerilogLanguageServerWrapper.dll', 'SystemVerilogLanguageServer.dll'];
+const missing = required.filter((name) => !fs.existsSync(path.join(publishOut, name)));
+if (missing.length > 0) {
+    console.error('[ERROR] the publish is incomplete, missing: ' + missing.join(', '));
+    process.exit(1);
+}
+
+console.log(`bundled wrapper + server into ${publishOut} (pruned ${pruned} entries)`);

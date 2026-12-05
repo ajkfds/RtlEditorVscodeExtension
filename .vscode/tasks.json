@@ -8,18 +8,19 @@
             "problemMatcher": []
         },
         {
-            // Builds the C# language server before the debugger launches it.
-            // The server is a sibling project of vscode-extension/ in the repo.
+            // Builds the C# side before the debugger launches it. The WRAPPER is
+            // the target: it is the binary the extension spawns, and building it
+            // builds the server it references.
             "label": "build-server",
             "type": "shell",
             "command": "dotnet",
             "args": [
                 "build",
-                "${workspaceFolder}/../SystemVerilogLanguageServer/SystemVerilogLanguageServer.csproj",
+                "${workspaceFolder}/../SystemVerilogLanguageServerWrapper/SystemVerilogLanguageServerWrapper.csproj",
                 "-clp:ErrorsOnly"
             ],
             "options": {
-                "cwd": "${workspaceFolder}/../SystemVerilogLanguageServer"
+                "cwd": "${workspaceFolder}/../SystemVerilogLanguageServerWrapper"
             },
             "problemMatcher": "$msCompile",
             "group": "build"
