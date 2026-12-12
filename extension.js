@@ -1056,13 +1056,18 @@ function provideHover(doc, pos) {
         // `class` and other CSS properties are removed by design
         // (microsoft/vscode#121497).
         //
-        // isTrusted stays FALSE: supportHtml alone is enough for `color`, and
-        // trusted markdown is a wider surface (a label carries file content).
-        // Keeping it off means the colours work without trusting hover content.
+        // isTrusted must be TRUE. Measured: with supportHtml = true but
+        // isTrusted = false the popup showed the text with no colour at all;
+        // the colour only appears when both are set. A label carries file
+        // content (signal names, comments), so every run is HTML-encoded
+        // before it is sent - trust is required by the renderer, not a licence
+        // to skip escaping.
+        //
+
         const md = new vscode.MarkdownString(body);
         if (html) {
             md.supportHtml = true;   // required: without it every tag is escaped
-            md.isTrusted = false;
+            md.isTrusted = true;
         }
         logLine('hover markdown: supportHtml=' + md.supportHtml +
             ' isTrusted=' + md.isTrusted + ' html=' + html);
