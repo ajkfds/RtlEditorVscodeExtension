@@ -81,6 +81,17 @@
     "port-label": {
       "patterns": [
         {
+          "match": "\\b(input|output|inout|ref)\\b\\s*reg\\b([^\\n]*?)\\b([A-Za-z_][A-Za-z0-9_$]*)\\b(\\s*(?://.*)?)$",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.direction.systemverilog"
+            },
+            "3": {
+              "name": "variable.other.port-register.systemverilog"
+            }
+          }
+        },
+        {
           "match": "\\b(input|output|inout|ref)\\b([^\\n]*?)\\b([A-Za-z_][A-Za-z0-9_$]*)\\b(\\s*(?://.*)?)$",
           "captures": {
             "1": {
@@ -217,6 +228,12 @@
       "scope": "variable.other.port.systemverilog",
       "settings": {
         "foreground": "#FFC8C8"
+      }
+    },
+    {
+      "scope": "variable.other.port-register.systemverilog",
+      "settings": {
+        "foreground": "#FF3232"
       }
     }
   ]

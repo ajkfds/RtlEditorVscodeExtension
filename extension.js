@@ -997,7 +997,7 @@ function positionParams(doc, pos, extra) {
 function hoverHtmlEnabled() {
     return vscode.workspace
         .getConfiguration('systemverilogLsp')
-        .get('hoverHtml', true) === true;
+        .get('hoverHtml', false) === true;
 }
 
 /**
@@ -1021,11 +1021,12 @@ function provideHover(doc, pos) {
             (result.contents.value !== undefined ? [result.contents.value] : []);
         const body = contents.join('\n\n');
         const md = new vscode.MarkdownString(body);
-        // The server sends inline-coloured HTML when the user asked for it.
-        // The colours only survive when the markdown is trusted, because VS
-        // Code's sanitizer strips `style` otherwise. The server HTML-encodes
-        // every text run, so file content cannot escape its span - but trust is
-        // still a wider surface than a fence, which is why it is opt-in.
+        // The server only sends the HTML form when `hoverHtml` is on. It is off
+        // by default because VS Code's markdown sanitizer strips `style` /
+        // `class` EVEN for trusted markdown, so the spans render as flat text -
+        // worse than the fence, which a TextMate grammar does colour. Trust is
+        // set anyway so the form can be re-evaluated without touching this
+        // again if VS Code ever allows inline styling in a hover.
         if (isHtmlHover(body)) {
             md.supportHtml = true;
             md.isTrusted = true;
