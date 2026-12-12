@@ -1379,6 +1379,47 @@ function toCodeLens(l) {
     return lens;
 }
 
+/** True for the documents this extension serves. */
+function isSignatureHelpDocument(doc) {
+    return !!doc && (doc.languageId === 'systemverilog' || doc.languageId === 'verilog');
+}
+
+/**
+ * True when the caret sits inside a call's argument list on the current line.
+ *
+ * <p>Decides only whether to RE-REQUEST signature help after a caret move; the
+ * server still decides what (if anything) to show, so a false positive costs one
+ * request that returns null and a false negative just leaves the old behaviour
+ * (no popup until '(' or ',' is typed). It is therefore a cheap text check, not
+ * a second implementation of the argument rules.</p>
+ *
+ * <p>The scan stops at the start of the line: an opening parenthesis on an
+ * earlier line is not recognised, which matches what the server can resolve
+ * (its partial parse reads the caret's line).</p>
+ */
+function isInsideArgumentList(editor) {
+    const doc = editor.document;
+    const pos = editor.selection.active;
+    const lineText = doc.lineAt(pos.line).text;
+    const caret = Math.min(pos.character, lineText.length);
+
+    let depth = 0;
+    for (let i = caret - 1; i >= 0; i--) {
+        const c = lineText[i];
+        if (c === ')' || c === ']' || c === '}') { depth++; continue; }
+        if (c === '(') {
+            if (depth === 0) return true;
+            depth--;
+            continue;
+        }
+        if (c === '[' || c === '{') {
+            if (depth > 0) depth--;
+            continue;
+        }
+    }
+    return false;
+}
+
 function toSignatureHelp(result) {
     if (!result || !result.signatures || result.signatures.length === 0) return null;
     const help = new vscode.SignatureHelp();
@@ -1719,6 +1760,29 @@ function activateCore(context) {
             svDocSelector,
             { provideSignatureHelp: (doc, pos) => withClient(() => provideSignatureHelp(doc, pos)) },
             '(', ',')
+    );
+    // VS Code only asks for signature help when a TRIGGER CHARACTER is typed
+    // (the '(' / ',' above). Moving the caret into parentheses that are already
+    // written therefore showed no popup, even though the server answers
+    // correctly at every position inside them.
+    //
+    // Re-request it on a caret move. `editor.action.triggerParameterHints` is
+    // the same command VS Code runs for a trigger character, so the popup, its
+    // dismissal and its "no result" behaviour stay VS Code's, not ours.
+    context.subscriptions.push(
+        vscode.window.onDidChangeTextEditorSelection((event) => {
+            const editor = event.textEditor;
+            if (!editor || !isSignatureHelpDocument(editor.document)) return;
+            // Only a collapsed caret inside an argument list is interesting; a
+            // selection drag must not pop the widget up.
+            if (!event.selections || event.selections.length !== 1) return;
+            if (!event.selections[0].isEmpty) return;
+            if (!isInsideArgumentList(editor)) return;
+            // Fire and forget: a null answer simply shows nothing.
+            Promise.resolve(
+                vscode.commands.executeCommand('editor.action.triggerParameterHints')
+            ).catch(() => { /* no editor / command unavailable: ignore */ });
+        })
     );
     context.subscriptions.push(
         vscode.languages.registerInlayHintsProvider(
