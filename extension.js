@@ -1034,7 +1034,7 @@ function isHtmlHover(text) {
 // Bumped whenever provideHover's markdown handling changes, so the log proves
 // WHICH build of this file answered. A missing/changed marker means VS Code is
 // running an older copy (a stale extension host, or a different install).
-const HOVER_IMPL_VERSION = 'v4-span-color-only';
+const HOVER_IMPL_VERSION = 'v6-final';
 
 function provideHover(doc, pos) {
     logLine('provideHover ' + HOVER_IMPL_VERSION + ' @ ' + pos.line + ':' + pos.character);
@@ -1056,18 +1056,18 @@ function provideHover(doc, pos) {
         // `class` and other CSS properties are removed by design
         // (microsoft/vscode#121497).
         //
-        // isTrusted must be TRUE. Measured: with supportHtml = true but
-        // isTrusted = false the popup showed the text with no colour at all;
-        // the colour only appears when both are set. A label carries file
-        // content (signal names, comments), so every run is HTML-encoded
-        // before it is sent - trust is required by the renderer, not a licence
-        // to skip escaping.
+        // isTrusted is NOT needed. An earlier attempt set it to false and saw no
+        // colour, but that build also had a semicolon-less `color`, a wrapping
+        // div and a raw carriage return - the trust flag was never the cause.
+        // With the markup valid, supportHtml alone renders the colours, so the
+        // hover content stays untrusted.
         //
 
         const md = new vscode.MarkdownString(body);
         if (html) {
-            md.supportHtml = true;   // required: without it every tag is escaped
-            md.isTrusted = true;
+            // supportHtml alone: the sanitizer keeps `color` / `background-color`
+            // without the markdown being trusted.
+            md.supportHtml = true;
         }
         logLine('hover markdown: supportHtml=' + md.supportHtml +
             ' isTrusted=' + md.isTrusted + ' html=' + html);
