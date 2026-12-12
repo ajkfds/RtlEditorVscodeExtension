@@ -670,6 +670,11 @@
           "type": "string",
           "default": "",
           "description": "Path to a wrapper.settings.yaml. Leave empty to use the wrapper's own search (next to the executable, then %APPDATA%/RtlEditor2). Set this to keep one settings file for every workspace."
+        },
+        "systemverilogLsp.hoverHtml": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Colour hover popups with the parser's own palette (inline HTML) instead of a fenced code block whose colours a TextMate grammar has to re-derive from the text. This is more accurate: the grammar cannot tell a net from a register, so the fenced form guesses some port names.\n\n**Security:** the colours require marking the hover trusted, and a hover label contains file content (signal names, comments). A crafted source file could therefore inject markup into the hover. Every label is HTML-encoded before it is sent, so text cannot escape its span, but the trusted-markdown path is still a wider surface than a fenced block. Set this to `false` to keep hovers as plain text."
         }
       }
     }

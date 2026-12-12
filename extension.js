@@ -885,7 +885,14 @@ function wireClient(client, spawnFailed) {
             processId: process.pid,
             rootUri: workspaceRootUri(),
             workspaceFolders: workspaceFolderParams(),
-            capabilities: {},
+            capabilities: {
+                // Tell the server whether hovers may be inline-coloured HTML.
+                // Only this side knows whether it will mark the markdown
+                // trusted, so the choice is made here and stated once, at
+                // initialize; a server that does not know the flag keeps the
+                // fenced form, which needs no trust.
+                experimental: { rtlHoverHtml: hoverHtmlEnabled() },
+            },
         }, 120000),
         spawnFailed,
     ]).then((result) => {
@@ -986,6 +993,24 @@ function positionParams(doc, pos, extra) {
     }, extra || {});
 }
 
+/** Whether the user asked for inline-coloured hover popups. */
+function hoverHtmlEnabled() {
+    return vscode.workspace
+        .getConfiguration('systemverilogLsp')
+        .get('hoverHtml', true) === true;
+}
+
+/**
+ * True when a hover body carries the HTML the server renders for inline
+ * colours (a `<div style="...">` wrapper), as opposed to a fenced code block.
+ *
+ * <p>Keyed on the markup, not on the setting: the server decides the form, and a
+ * plain fence must never be marked trusted.</p>
+ */
+function isHtmlHover(text) {
+    return typeof text === 'string' && text.indexOf('<div style="') >= 0;
+}
+
 function provideHover(doc, pos) {
     logLine('provideHover @ ' + pos.line + ':' + pos.character);
     return client.request('textDocument/hover', positionParams(doc, pos)).then((result) => {
@@ -994,7 +1019,17 @@ function provideHover(doc, pos) {
         const contents = typeof result.contents === 'string' ? [result.contents] :
             Array.isArray(result.contents) ? result.contents :
             (result.contents.value !== undefined ? [result.contents.value] : []);
-        const md = new vscode.MarkdownString(contents.join('\n\n'));
+        const body = contents.join('\n\n');
+        const md = new vscode.MarkdownString(body);
+        // The server sends inline-coloured HTML when the user asked for it.
+        // The colours only survive when the markdown is trusted, because VS
+        // Code's sanitizer strips `style` otherwise. The server HTML-encodes
+        // every text run, so file content cannot escape its span - but trust is
+        // still a wider surface than a fence, which is why it is opt-in.
+        if (isHtmlHover(body)) {
+            md.supportHtml = true;
+            md.isTrusted = true;
+        }
         const range = result.range ? new vscode.Range(
             result.range.start.line, result.range.start.character,
             result.range.end.line, result.range.end.character) : undefined;
