@@ -415,14 +415,30 @@ function resolveDebugServerCommand(context) {
         vscode.Uri.joinPath(root, '..', 'SystemVerilogLanguageServer', 'obj', 'tmpbuild', 'Debug', 'net10.0',
             'SystemVerilogLanguageServer.exe').fsPath,
     ];
+    // Newest wins, not first-listed.
+    //
+    // bin/ is normally the freshest, but it is also the one a running server
+    // locks: when a build cannot replace it, the only updated copy is the
+    // obj/<path> one, and picking bin/ first then silently ran a stale server -
+    // which looks exactly like "my change did nothing". Comparing timestamps
+    // removes the guesswork (and the need to close VS Code before every build).
+    let best = null;
+    let bestTime = -1;
     for (const candidate of candidates) {
         if (!fs.existsSync(candidate)) continue;
-        // A .dll has to be run through the host; an .exe can be spawned directly.
-        return candidate.toLowerCase().endsWith('.dll')
-            ? { command: 'dotnet', args: [candidate] }
-            : { command: candidate, args: [] };
+        let time = 0;
+        try { time = fs.statSync(candidate).mtimeMs; } catch (e) { continue; }
+        if (time <= bestTime) continue;
+        best = candidate;
+        bestTime = time;
     }
-    return null;
+    if (!best) return null;
+
+    logLine('debug server: ' + best + ' (' + new Date(bestTime).toISOString() + ')');
+    // A .dll has to be run through the host; an .exe can be spawned directly.
+    return best.toLowerCase().endsWith('.dll')
+        ? { command: 'dotnet', args: [best] }
+        : { command: best, args: [] };
 }
 
 /**
@@ -997,7 +1013,7 @@ function positionParams(doc, pos, extra) {
 function hoverHtmlEnabled() {
     return vscode.workspace
         .getConfiguration('systemverilogLsp')
-        .get('hoverHtml', false) === true;
+        .get('hoverHtml', true) === true;
 }
 
 /**
@@ -1008,11 +1024,20 @@ function hoverHtmlEnabled() {
  * plain fence must never be marked trusted.</p>
  */
 function isHtmlHover(text) {
-    return typeof text === 'string' && text.indexOf('<div style="') >= 0;
+    if (typeof text !== 'string') return false;
+    // Either wrapper counts: the server may emit a <div> around a label or a
+    // bare <span> for a diagnostic line. Keying on one exact tag made the
+    // trust flags silently not apply.
+    return text.indexOf('<span style="color:') >= 0;
 }
 
+// Bumped whenever provideHover's markdown handling changes, so the log proves
+// WHICH build of this file answered. A missing/changed marker means VS Code is
+// running an older copy (a stale extension host, or a different install).
+const HOVER_IMPL_VERSION = 'v4-span-color-only';
+
 function provideHover(doc, pos) {
-    logLine('provideHover @ ' + pos.line + ':' + pos.character);
+    logLine('provideHover ' + HOVER_IMPL_VERSION + ' @ ' + pos.line + ':' + pos.character);
     return client.request('textDocument/hover', positionParams(doc, pos)).then((result) => {
         logLine('hover result: ' + JSON.stringify(result));
         if (!result || !result.contents) return null;
@@ -1020,17 +1045,27 @@ function provideHover(doc, pos) {
             Array.isArray(result.contents) ? result.contents :
             (result.contents.value !== undefined ? [result.contents.value] : []);
         const body = contents.join('\n\n');
+        const html = isHtmlHover(body);
+
+        // supportHtml is a PROPERTY, not the constructor's second argument.
+        // `new MarkdownString(value, supportThemeIcons)` - the second parameter
+        // controls codicons ($(pass)), so passing it here left supportHtml
+        // false and every tag escaped: the popup showed the text but no colour.
+        //
+        // Only `color` / `background-color` survive the sanitizer (6-digit hex);
+        // `class` and other CSS properties are removed by design
+        // (microsoft/vscode#121497).
+        //
+        // isTrusted stays FALSE: supportHtml alone is enough for `color`, and
+        // trusted markdown is a wider surface (a label carries file content).
+        // Keeping it off means the colours work without trusting hover content.
         const md = new vscode.MarkdownString(body);
-        // The server only sends the HTML form when `hoverHtml` is on. It is off
-        // by default because VS Code's markdown sanitizer strips `style` /
-        // `class` EVEN for trusted markdown, so the spans render as flat text -
-        // worse than the fence, which a TextMate grammar does colour. Trust is
-        // set anyway so the form can be re-evaluated without touching this
-        // again if VS Code ever allows inline styling in a hover.
-        if (isHtmlHover(body)) {
-            md.supportHtml = true;
-            md.isTrusted = true;
+        if (html) {
+            md.supportHtml = true;   // required: without it every tag is escaped
+            md.isTrusted = false;
         }
+        logLine('hover markdown: supportHtml=' + md.supportHtml +
+            ' isTrusted=' + md.isTrusted + ' html=' + html);
         const range = result.range ? new vscode.Range(
             result.range.start.line, result.range.start.character,
             result.range.end.line, result.range.end.character) : undefined;
