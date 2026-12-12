@@ -673,8 +673,8 @@
         },
         "systemverilogLsp.hoverHtml": {
           "type": "boolean",
-          "default": false,
-          "markdownDescription": "**Experimental, and it does not work in current VS Code.** Send hover labels as inline HTML with `style` colours instead of a fenced code block.\n\nVS Code's markdown sanitizer strips `style` / `class` even for trusted markdown, so the colours do not appear - the label renders as flat text. Leave this off; the fenced form is coloured by the generated TextMate grammar.\n\nKept as a switch so the form can be re-evaluated when VS Code changes, and because the server side is exercised by tests."
+          "default": true,
+          "markdownDescription": "Colour hover popups with the parser's own palette (inline HTML) instead of a fenced code block whose colours a TextMate grammar re-derives from the text. The HTML form is more accurate: the grammar cannot tell a net from a register, so the fenced form guesses some port names.\n\nVS Code's markdown sanitizer keeps only `color` and `background-color` (6-digit hex); `class` and every other CSS property are removed by design, and a `style` attribute containing one is dropped whole. The server therefore emits only `color`, and the extension sets `supportHtml` on the hover markdown. `isTrusted` is deliberately left off - `supportHtml` alone keeps the colours, so hover content is not trusted.\n\nEvery label is HTML-encoded before it is sent, so a crafted source file cannot inject markup. Set this to `false` to use the plain fenced block instead."
         }
       }
     }
