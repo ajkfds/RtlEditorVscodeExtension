@@ -13,6 +13,9 @@
       "include": "#strings"
     },
     {
+      "include": "#port-label"
+    },
+    {
       "include": "#numbers"
     },
     {
@@ -72,6 +75,21 @@
         {
           "name": "constant.numeric.systemverilog",
           "match": "\\b\\d+('s?[bodh][0-9a-fA-F_xzXZ?]+|'[bodh][0-9a-fA-F_xzXZ?]+|\\d*(\\.\\d+)?)\\b"
+        }
+      ]
+    },
+    "port-label": {
+      "patterns": [
+        {
+          "match": "\\b(input|output|inout|ref)\\b([^\\n]*?)\\b([A-Za-z_][A-Za-z0-9_$]*)\\b(\\s*(?://.*)?)$",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.direction.systemverilog"
+            },
+            "3": {
+              "name": "variable.other.port.systemverilog"
+            }
+          }
         }
       ]
     },
@@ -193,6 +211,12 @@
       "scope": "entity.name.function.preprocessor.systemverilog",
       "settings": {
         "foreground": "#FF5EC2"
+      }
+    },
+    {
+      "scope": "variable.other.port.systemverilog",
+      "settings": {
+        "foreground": "#FFC8C8"
       }
     }
   ]
