@@ -1444,6 +1444,29 @@ function isSignatureHelpDocument(doc) {
 }
 
 /**
+ * True when a published diagnostic covers <code>pos</code>.
+ *
+ * <p>Used to decide whether to ask for the hover popup after a caret move. The
+ * diagnostics are the ones the server published for this document, so this only
+ * answers "is there something to explain here"; <em>what</em> the popup says
+ * still comes from the server's hover (which carries the parser's messages at
+ * the position).</p>
+ */
+function hasDiagnosticAt(doc, pos) {
+    const collection = getDiagnosticCollection();
+    const diagnostics = collection.get(doc.uri);
+    if (!diagnostics) return false;
+    for (const diagnostic of diagnostics) {
+        // A parse message often has a zero-length range, so `contains` alone
+        // misses the caret sitting exactly on it.
+        if (diagnostic.range.contains(pos)) return true;
+        if (diagnostic.range.start.isEqual(pos)) return true;
+        if (diagnostic.range.end.isEqual(pos)) return true;
+    }
+    return false;
+}
+
+/**
  * True when the caret sits inside a call's argument list on the current line.
  *
  * <p>Decides only whether to RE-REQUEST signature help after a caret move; the
@@ -1828,19 +1851,34 @@ function activateCore(context) {
     // Re-request it on a caret move. `editor.action.triggerParameterHints` is
     // the same command VS Code runs for a trigger character, so the popup, its
     // dismissal and its "no result" behaviour stay VS Code's, not ours.
+    //
+    // The SAME caret move also asks for the hover popup when a diagnostic
+    // covers the caret: the server's hover carries the parser's messages at the
+    // position, so an error is explained where it is, not only on mouse-over.
+    // `editor.action.showHover` is VS Code's own command, so the popup looks and
+    // dismisses exactly like the mouse-over one - the content still comes from
+    // the server.
     context.subscriptions.push(
         vscode.window.onDidChangeTextEditorSelection((event) => {
             const editor = event.textEditor;
             if (!editor || !isSignatureHelpDocument(editor.document)) return;
-            // Only a collapsed caret inside an argument list is interesting; a
-            // selection drag must not pop the widget up.
+            // Only a collapsed caret is interesting; a selection drag must not
+            // pop the widgets up.
             if (!event.selections || event.selections.length !== 1) return;
             if (!event.selections[0].isEmpty) return;
-            if (!isInsideArgumentList(editor)) return;
-            // Fire and forget: a null answer simply shows nothing.
-            Promise.resolve(
-                vscode.commands.executeCommand('editor.action.triggerParameterHints')
-            ).catch(() => { /* no editor / command unavailable: ignore */ });
+
+            if (isInsideArgumentList(editor)) {
+                // Fire and forget: a null answer simply shows nothing.
+                Promise.resolve(
+                    vscode.commands.executeCommand('editor.action.triggerParameterHints')
+                ).catch(() => { /* no editor / command unavailable: ignore */ });
+            }
+
+            if (hasDiagnosticAt(editor.document, event.selections[0].active)) {
+                Promise.resolve(
+                    vscode.commands.executeCommand('editor.action.showHover')
+                ).catch(() => { /* no editor / command unavailable: ignore */ });
+            }
         })
     );
     context.subscriptions.push(
