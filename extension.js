@@ -1329,11 +1329,6 @@ function provideCodeLenses(doc) {
     }).then((result) => (result || []).map(toCodeLens).filter((l) => l));
 }
 
-function provideSignatureHelp(doc, pos) {
-    return client.request('textDocument/signatureHelp', positionParams(doc, pos))
-        .then((result) => toSignatureHelp(result));
-}
-
 function provideInlayHints(doc, range) {
     return client.request('textDocument/inlayHint', {
         textDocument: { uri: doc.uri.toString() },
@@ -1505,55 +1500,46 @@ function cancelDiagnosticHover() {
 }
 
 /**
- * Asks VS Code for the signature help popup (the port / argument description).
+ * True when the caret is somewhere the server may have something to explain:
+ * a published diagnostic, or an argument list (where the parser records the
+ * port / parameter hint).
  *
- * <p>Same command VS Code runs for a trigger character, so the popup and its
- * dismissal stay VS Code's. The promise is returned because the two editor
- * popups share one area and <b>the last one requested wins</b>: a caller that
- * also wants the hover popup must wait for this one to be up first (see
- * scheduleDiagnosticHover).</p>
+ * <p>This decides only whether to ASK; what the popup says still comes from the
+ * server's hover, which answers null when there is nothing. Keeping the check
+ * cheap is the point - it is not a second implementation of the argument rules.
+ * The argument-list part matters because the hint moved into the hover: without
+ * it, a caret move inside parentheses would never ask, and the port description
+ * would only appear when a trigger character was typed.</p>
  */
-function requestParameterHints() {
-    return Promise.resolve(
-        vscode.commands.executeCommand('editor.action.triggerParameterHints')
-    ).catch(() => { /* no editor / command unavailable: ignore */ });
+function wantsHoverAt(editor) {
+    if (hasDiagnosticAt(editor.document, editor.selection.active)) return true;
+    return isInsideArgumentList(editor);
 }
 
 /**
- * Requests the hover popup once the caret has rested on a diagnostic.
+ * Requests the hover popup once the caret has rested somewhere interesting.
  *
  * <p>Replaces asking on every caret move. Everything is re-checked when the
  * timer fires: the user may have moved on, typed, or switched editors in the
  * meantime.</p>
- *
- * <p><b>Ordering against the signature-help popup.</b> <code>after</code> is
- * the pending signature-help request, if any. The hover is only asked for once
- * that has resolved, because the two popups share one area and the later
- * request replaces the earlier one. The signature help round-trip needs a
- * server partial parse, so it routinely took longer than the debounce delay:
- * the hover appeared first and was then wiped out when the port description
- * arrived on top of it (reported as "the error popup disappears").</p>
  */
-function scheduleDiagnosticHover(editor, after) {
+function scheduleDiagnosticHover(editor) {
     cancelDiagnosticHover();
     if (!editor || !editor.selection || !editor.selection.isEmpty) return;
-    if (!hasDiagnosticAt(editor.document, editor.selection.active)) return;
+    if (!wantsHoverAt(editor)) return;
 
     const uri = editor.document.uri.toString();
-    const ordered = after || Promise.resolve();
     diagnosticHoverTimer = setTimeout(() => {
         diagnosticHoverTimer = null;
-        // Re-checked AFTER the signature help settled: the caret may have
-        // moved while that request was in flight.
-        ordered.then(() => {
-            const active = vscode.window.activeTextEditor;
-            if (!active || active.document.uri.toString() !== uri) return;
-            if (!active.selection || !active.selection.isEmpty) return;
-            if (!hasDiagnosticAt(active.document, active.selection.active)) return;
-            // VS Code's own command, so the popup looks and dismisses exactly
-            // like the mouse-over one; the content still comes from the server.
-            return vscode.commands.executeCommand('editor.action.showHover');
-        }).catch(() => { /* no editor / command unavailable: ignore */ });
+        const active = vscode.window.activeTextEditor;
+        if (!active || active.document.uri.toString() !== uri) return;
+        if (!active.selection || !active.selection.isEmpty) return;
+        if (!wantsHoverAt(active)) return;
+        // VS Code's own command, so the popup looks and dismisses exactly like
+        // the mouse-over one; the content still comes from the server.
+        Promise.resolve(
+            vscode.commands.executeCommand('editor.action.showHover')
+        ).catch(() => { /* no editor / command unavailable: ignore */ });
     }, DIAGNOSTIC_HOVER_DELAY_MS);
 }
 
@@ -1591,24 +1577,6 @@ function isInsideArgumentList(editor) {
         }
     }
     return false;
-}
-
-function toSignatureHelp(result) {
-    if (!result || !result.signatures || result.signatures.length === 0) return null;
-    const help = new vscode.SignatureHelp();
-    help.signatures = result.signatures.map((s) => {
-        const info = new vscode.SignatureInformation(s.label);
-        if (s.documentation) {
-            info.documentation = new vscode.MarkdownString(s.documentation.value);
-        }
-        if (s.parameters) {
-            info.parameters = s.parameters.map((p) => new vscode.ParameterInformation(p.label));
-        }
-        return info;
-    });
-    help.activeSignature = result.activeSignature || 0;
-    help.activeParameter = result.activeParameter || 0;
-    return help;
 }
 
 function toInlayHint(h) {
@@ -1928,28 +1896,21 @@ function activateCore(context) {
             svDocSelector,
             { provideCodeLenses: (doc) => withClient(() => provideCodeLenses(doc)) })
     );
-    context.subscriptions.push(
-        vscode.languages.registerSignatureHelpProvider(
-            svDocSelector,
-            { provideSignatureHelp: (doc, pos) => withClient(() => provideSignatureHelp(doc, pos)) },
-            '(', ',')
-    );
-    // VS Code only asks for signature help when a TRIGGER CHARACTER is typed
-    // (the '(' / ',' above). Moving the caret into parentheses that are already
-    // written therefore showed no popup, even though the server answers
-    // correctly at every position inside them.
+    // NO signatureHelpProvider: the argument hint ("input [7:0] DATA_I") is
+    // part of the HOVER now.
     //
-    // Re-request it on a caret move. `editor.action.triggerParameterHints` is
-    // the same command VS Code runs for a trigger character, so the popup, its
-    // dismissal and its "no result" behaviour stay VS Code's, not ours.
+    // The standard signature help popup cannot be coloured - its
+    // SignatureInformation.label is plain text - while the parser hands the
+    // hint over as palette runs. The server therefore puts the same hint in the
+    // hover, which is rendered from inline HTML and keeps the colours. That also
+    // leaves one popup instead of two competing for the same screen area.
     //
-    // The SAME caret move also asks for the hover popup when a diagnostic
-    // covers the caret: the server's hover carries the parser's messages at the
-    // position, so an error is explained where it is, not only on mouse-over.
-    // `editor.action.showHover` is VS Code's own command, so the popup looks and
-    // dismisses exactly like the mouse-over one - the content still comes from
-    // the server. It is DEBOUNCED, because an immediate request per move made the
-    // popup blink (see scheduleDiagnosticHover).
+    // A caret move asks for the hover when the server has something to say
+    // about the position - a diagnostic, or an argument hint. `editor.action.
+    // showHover` is VS Code's own command, so the popup looks and dismisses
+    // exactly like the mouse-over one; the content still comes from the server.
+    // It is DEBOUNCED, because an immediate request per move made the popup
+    // blink (see scheduleDiagnosticHover).
     context.subscriptions.push(
         vscode.window.onDidChangeTextEditorSelection((event) => {
             const editor = event.textEditor;
@@ -1959,15 +1920,11 @@ function activateCore(context) {
             if (!event.selections || event.selections.length !== 1) return;
             if (!event.selections[0].isEmpty) return;
 
-            // The two popups share one area and the LAST request wins, so the
-            // hover is ordered after this one (see scheduleDiagnosticHover).
-            const hints = isInsideArgumentList(editor) ? requestParameterHints() : null;
-
             // NOT an immediate showHover: VS Code closes the widget when the
             // cursor selection changes, so asking on every move made the popup
             // blink with each arrow key. Waiting for the caret to rest turns a
             // burst of moves into one request (see scheduleDiagnosticHover).
-            scheduleDiagnosticHover(editor, hints);
+            scheduleDiagnosticHover(editor);
         })
     );
     context.subscriptions.push(
