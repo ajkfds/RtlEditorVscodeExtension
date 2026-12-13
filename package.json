@@ -657,6 +657,11 @@
           "type": "string",
           "default": "",
           "description": "Path to a wrapper.settings.yaml. Leave empty to use the wrapper's own search (next to the executable, then %APPDATA%/RtlEditor2). Set this to keep one settings file for every workspace."
+        },
+        "systemverilogLsp.minimalFileOpen": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keep one SystemVerilog / Verilog editor open at a time. When the RTL Hierarchy opens another file, the previous editor is closed first, so tabs do not pile up. Files with unsaved changes are left open, and the language server keeps its parse result and diagnostics for every file either way (only the VS Code tab is closed)."
         }
       }
     }

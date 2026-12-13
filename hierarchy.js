@@ -701,8 +701,13 @@ class HierarchyProvider {
  * @param {vscode.ExtensionContext} context
  * @param {() => Promise<any>} ensureClient
  * @param {(msg: string) => void} [log] optional logger (OutputChannel)
+ * @param {(msg: string) => void} [revealLog]
+ * @param {() => boolean} [minimalFileOpen] reads the `minimalFileOpen` setting;
+ *        injected so this module does not read the setting in two places (the
+ *        didClose handler in extension.js needs the same answer).
  */
-function registerHierarchy(context, ensureClient, log, revealLog) {
+function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpen) {
+    minimalOpenProbe = minimalFileOpen || (() => false);
     const provider = new HierarchyProvider(ensureClient, log, revealLog, context.extensionUri);
     const view = vscode.window.createTreeView('systemverilogLsp.hierarchy', {
         treeDataProvider: provider,
@@ -1113,6 +1118,66 @@ function registerHierarchy(context, ensureClient, log, revealLog) {
 }
 
 /**
+ * Reads the `systemverilogLsp.minimalFileOpen` setting.
+ *
+ * <p>Injected by `registerHierarchy` (extension.js owns the definition, because
+ * its didClose handler needs the same answer). The default keeps this module
+ * usable on its own - a hierarchy without the setting simply never closes
+ * anything.</p>
+ */
+let minimalOpenProbe = () => false;
+
+/**
+ * Closes the other editors when the minimal file-open mode is on.
+ *
+ * <p>Only the EDITORS are closed. Closing every editor for a URI also closes
+ * the DOCUMENT, and a document close is what would send `textDocument/didClose`
+ * to the server. That is why extension.js suppresses that notification in this
+ * mode: the language server keeps the file, so its parse result, diagnostics
+ * and hierarchy children survive, and switching back is instant.</p>
+ *
+ * <p>The dirty check is per DOCUMENT (`isDirty`), not per editor: the same file
+ * can be shown in two groups, and what matters is whether ANY of its editors
+ * holds unsaved text. A dirty file is left open - discarding a user's edit is
+ * never acceptable.</p>
+ *
+ * <p>Preview editors are left alone too: VS Code reuses a single preview tab by
+ * itself, so closing it here would only fight that mechanism.</p>
+ */
+async function closeOtherEditors(keepUri, log) {
+    const closePromises = [];
+    for (const tabGroup of vscode.window.tabGroups.all) {
+        for (const tab of tabGroup.tabs) {
+            // Only real text editors can be compared by URI; a webview or a
+            // diff tab has no `input.uri` and is left alone.
+            const input = tab.input;
+            if (!input || !input.uri) continue;
+            const tabUri = input.uri.toString();
+            if (tabUri === keepUri) continue;
+            if (tab.isPreview) continue;
+
+            // Only the documents this extension serves. The tabs that pile up
+            // are the ones the RTL Hierarchy opens, so limiting the sweep to
+            // .sv / .v keeps an unrelated editor (a README, a settings file)
+            // where the user put it.
+            const doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === tabUri);
+            if (!doc) continue;
+            if (doc.languageId !== 'systemverilog' && doc.languageId !== 'verilog') continue;
+
+            if (doc.isDirty) {
+                if (log) log('minimal open: keeping ' + tabUri + ' (unsaved changes)');
+                continue;
+            }
+            closePromises.push(vscode.window.tabGroups.close(tab, true));
+        }
+    }
+    if (closePromises.length > 0) {
+        await Promise.all(closePromises);
+        if (log) log('minimal open: closed ' + closePromises.length + ' editor(s)');
+    }
+}
+
+/**
  * Opens the given file and reveals the given 0-based line/character.
  * Falls back gracefully when the position is unknown.
  */
@@ -1120,6 +1185,12 @@ async function openAt(uriString, line, character, log) {
     const uri = vscode.Uri.parse(uriString);
     try {
         const doc = await vscode.workspace.openTextDocument(uri);
+        // Minimal file-open mode: one file at a time. Done AFTER the new
+        // document is open (so a failure to read it leaves the old tabs alone)
+        // and BEFORE it is shown (so the tab strip does not flash both).
+        if (minimalOpenProbe()) {
+            await closeOtherEditors(doc.uri.toString(), log);
+        }
         const editor = await vscode.window.showTextDocument(doc, { preview: false });
         if (typeof line === 'number' && line >= 0) {
             const pos = new vscode.Position(line, typeof character === 'number' ? character : 0);

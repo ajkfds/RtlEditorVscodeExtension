@@ -456,6 +456,21 @@ function wrapperSettingsArgs() {
     return settingsPath ? ['--settings', settingsPath] : [];
 }
 
+/**
+ * True when the user asked for the minimal file-open behaviour
+ * (`systemverilogLsp.minimalFileOpen`).
+ *
+ * <p>Read on every use, not cached at activation, so toggling the setting takes
+ * effect without reloading the window. Defined here because two places need
+ * it: the hierarchy closes the previous editor, and the didClose handler
+ * decides whether to tell the server.</p>
+ */
+function isMinimalFileOpen() {
+    return vscode.workspace
+        .getConfiguration('systemverilogLsp')
+        .get('minimalFileOpen', false) === true;
+}
+
 function resolveServerCommand(context) {
     const config = vscode.workspace.getConfiguration('systemverilogLsp');
     let serverPath = config.get('serverPath', '');
@@ -963,13 +978,29 @@ function wireClient(client, spawnFailed) {
         });
         const closeDisposable = vscode.workspace.onDidCloseTextDocument((doc) => {
             const key = doc.uri.toString();
-            if (openedDocs.has(key)) {
-                openedDocs.delete(key);
-                client.send('textDocument/didClose', { textDocument: { uri: key } });
-                getDiagnosticCollection().delete(doc.uri);
-                // The Messages pane rebuilds from the server, so closing a
-                // document needs no per-uri bookkeeping here.
+            if (!openedDocs.has(key)) return;
+
+            // Minimal file-open mode closes the editor of the file the user
+            // navigated AWAY from, and that also closes its document. Telling
+            // the server would make it drop the parse result, the diagnostics
+            // and the hierarchy children for a file that is still part of the
+            // design - and switching back would have to re-parse it.
+            //
+            // So the document is left open on the SERVER side: `openedDocs`
+            // keeps the key and no `didClose` is sent. The host is the only
+            // thing that forgot the file, which is exactly what the mode
+            // promises ("close only in VS Code, keep the LSP cache"). The entry
+            // is released when the extension deactivates.
+            if (isMinimalFileOpen()) {
+                logLine('didClose suppressed (minimal open): ' + key);
+                return;
             }
+
+            openedDocs.delete(key);
+            client.send('textDocument/didClose', { textDocument: { uri: key } });
+            getDiagnosticCollection().delete(doc.uri);
+            // The Messages pane rebuilds from the server, so closing a
+            // document needs no per-uri bookkeeping here.
         });
         client.disposables = [openDisposable, changeDisposable, closeDisposable];
         return client;
@@ -1659,7 +1690,8 @@ function activateCore(context) {
         throw new Error('hierarchy module failed to load: ' +
             (hierarchyLoadError && hierarchyLoadError.message));
     }
-    const hierarchyProvider = registerHierarchy(context, () => ensureClient(), logLine, showLog);
+    const hierarchyProvider = registerHierarchy(
+        context, () => ensureClient(), logLine, showLog, isMinimalFileOpen);
     hierarchyProviderRef = hierarchyProvider;
 
     // Message view (RtlEditor2's MessageView equivalent) in the Auxiliary Bar,
