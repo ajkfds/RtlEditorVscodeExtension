@@ -941,6 +941,10 @@ function wireClient(client, spawnFailed) {
         if (hierarchyProviderRef) hierarchyProviderRef.refreshIfEmpty();
         const openDisposable = vscode.workspace.onDidOpenTextDocument((doc) => { logLine('didOpen: ' + doc.uri.toString()); maybeOpenDocument(doc); });
         const changeDisposable = vscode.workspace.onDidChangeTextDocument((e) => {
+            // A pending diagnostic hover must not fire while the user is typing:
+            // the popup would appear over the text being edited. The delay is
+            // reset by the next caret move anyway; this drops the one in flight.
+            cancelDiagnosticHover();
             if (e.document && openedDocs.has(e.document.uri.toString())) {
                 client.send('textDocument/didChange', {
                     textDocument: { uri: e.document.uri.toString(), version: e.document.version },
@@ -1467,6 +1471,58 @@ function hasDiagnosticAt(doc, pos) {
 }
 
 /**
+ * How long the caret must stay put before the diagnostic hover is requested.
+ *
+ * <p><b>Why a delay and not an immediate request.</b> VS Code CLOSES the hover
+ * widget when the cursor selection changes, so asking on every move means
+ * "close, reopen, close, reopen": the popup blinks with every arrow key. Waiting
+ * for the caret to rest turns a burst of moves into ONE request, so the popup
+ * appears once and stays.</p>
+ *
+ * <p>It also keeps typing quiet: while keys arrive faster than this delay the
+ * timer is reset, so the popup does not pop up mid-edit.</p>
+ */
+const DIAGNOSTIC_HOVER_DELAY_MS = 350;
+
+/** Pending diagnostic-hover request, or null. */
+let diagnosticHoverTimer = null;
+
+/** Drops a pending diagnostic-hover request (the caret moved again). */
+function cancelDiagnosticHover() {
+    if (diagnosticHoverTimer) {
+        clearTimeout(diagnosticHoverTimer);
+        diagnosticHoverTimer = null;
+    }
+}
+
+/**
+ * Requests the hover popup once the caret has rested on a diagnostic.
+ *
+ * <p>Replaces asking on every caret move. Everything is re-checked when the
+ * timer fires: the user may have moved on, typed, or switched editors in the
+ * meantime.</p>
+ */
+function scheduleDiagnosticHover(editor) {
+    cancelDiagnosticHover();
+    if (!editor || !editor.selection || !editor.selection.isEmpty) return;
+    if (!hasDiagnosticAt(editor.document, editor.selection.active)) return;
+
+    const uri = editor.document.uri.toString();
+    diagnosticHoverTimer = setTimeout(() => {
+        diagnosticHoverTimer = null;
+        const active = vscode.window.activeTextEditor;
+        if (!active || active.document.uri.toString() !== uri) return;
+        if (!active.selection || !active.selection.isEmpty) return;
+        if (!hasDiagnosticAt(active.document, active.selection.active)) return;
+        // VS Code's own command, so the popup looks and dismisses exactly like
+        // the mouse-over one; the content still comes from the server.
+        Promise.resolve(
+            vscode.commands.executeCommand('editor.action.showHover')
+        ).catch(() => { /* no editor / command unavailable: ignore */ });
+    }, DIAGNOSTIC_HOVER_DELAY_MS);
+}
+
+/**
  * True when the caret sits inside a call's argument list on the current line.
  *
  * <p>Decides only whether to RE-REQUEST signature help after a caret move; the
@@ -1857,7 +1913,8 @@ function activateCore(context) {
     // position, so an error is explained where it is, not only on mouse-over.
     // `editor.action.showHover` is VS Code's own command, so the popup looks and
     // dismisses exactly like the mouse-over one - the content still comes from
-    // the server.
+    // the server. It is DEBOUNCED, because an immediate request per move made the
+    // popup blink (see scheduleDiagnosticHover).
     context.subscriptions.push(
         vscode.window.onDidChangeTextEditorSelection((event) => {
             const editor = event.textEditor;
@@ -1874,11 +1931,11 @@ function activateCore(context) {
                 ).catch(() => { /* no editor / command unavailable: ignore */ });
             }
 
-            if (hasDiagnosticAt(editor.document, event.selections[0].active)) {
-                Promise.resolve(
-                    vscode.commands.executeCommand('editor.action.showHover')
-                ).catch(() => { /* no editor / command unavailable: ignore */ });
-            }
+            // NOT an immediate showHover: VS Code closes the widget when the
+            // cursor selection changes, so asking on every move made the popup
+            // blink with each arrow key. Waiting for the caret to rest turns a
+            // burst of moves into one request (see scheduleDiagnosticHover).
+            scheduleDiagnosticHover(editor);
         })
     );
     context.subscriptions.push(
