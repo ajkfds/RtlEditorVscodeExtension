@@ -57,6 +57,9 @@ function buildRendererScript(options) {
       case 'text': {
         const el = document.createElement('span');
         el.className = 'text' + kindClass(node.kind);
+        // noWrap is orthogonal to kind: the server says "this is one line",
+        // the CSS here says "so let it overflow instead of breaking".
+        if (node.noWrap) el.classList.add('nowrap');
         el.textContent = node.text == null ? '' : String(node.text);
         applyCommon(el, node);
         return el;
@@ -185,6 +188,13 @@ const RENDERER_CSS = `
   .text { white-space: pre-wrap; }
   .text.muted { opacity: 0.7; }
   .text.monospace { font-family: var(--vscode-editor-font-family); white-space: nowrap; }
+  /*
+   * 'noWrap' is the server saying "this text is one line". How the host honours
+   * it is the host's business (the Messages pane scrolls sideways, see
+   * messageView.js); what the renderer must guarantee is that the text itself
+   * never breaks, and that a row does not shrink below its content.
+   */
+  .text.nowrap { white-space: pre; flex: 0 0 auto; }
   .text.error { color: var(--vscode-errorForeground); }
   .text.success { color: var(--vscode-charts-green, #89d185); }
   .text.warning { color: var(--vscode-editorWarning-foreground); }

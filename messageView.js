@@ -22,6 +22,26 @@ const vscode = require('vscode');
 const uiRenderer = require('./uiRenderer');
 
 /**
+ * The pane's own layout rules, on top of the shared renderer CSS.
+ *
+ * <p>A message is one line (<c>glyph[line] text</c>) and the server marks it
+ * <c>noWrap</c>. In a narrow Auxiliary Bar, wrapping split the text mid-word and
+ * made consecutive entries run together, so the pane keeps each message on its
+ * line and scrolls horizontally instead.</p>
+ *
+ * <p>Two details matter. The scroll container is <c>body</c> (which propagates
+ * to the viewport), not <c>#root</c>: a scroller on <c>#root</c> would put the
+ * horizontal scrollbar <em>after the last message</em>, so the reader would have
+ * to scroll to the bottom of the list to reach it. And the scrollbar must be on
+ * that one element - a row that overflowed on its own would give every message
+ * its own scrollbar.</p>
+ */
+const MESSAGE_VIEW_CSS = `
+  body { overflow-x: auto; }
+  #root { min-width: max-content; }
+`;
+
+/**
  * Renders the server's Messages tree in a webview view placed in the Auxiliary
  * Bar.
  */
@@ -55,6 +75,11 @@ class MessageViewProvider {
         webviewView.webview.html = uiRenderer.buildDocument({
             nonce: createNonce(),
             tree: null,
+            // Messages are one line each (the server marks them `noWrap`), so
+            // the pane scrolls sideways instead of wrapping. The scrollbar must
+            // live on this one element: letting each row overflow would give
+            // every message its own scrollbar.
+            extraCss: MESSAGE_VIEW_CSS,
         });
 
         webviewView.webview.onDidReceiveMessage((message) => {
