@@ -50,44 +50,36 @@ or build step needed once it is packaged).
 
 ## Hover colours
 
-A hover shows the parser's declaration label inside a fenced code block tagged
-`systemverilog-hover`. That block is the only place the extension's TextMate
-grammar applies; it never touches the editor's own highlighting, which stays on
-the semantic tokens (those carry the real parser's colours, including the
-comment annotations).
+A hover shows the parser's declaration label as **inline-coloured HTML**: a run
+of `<span style="color:#RRGGBB;">` elements, one per parser run. The colours are
+the palette indices the parser itself recorded, so a net, a register and a
+variable are coloured by what they are - not by what the text looks like.
 
-Why a fence is the only option: VS Code's markdown sanitizer allows only
-`href`, `target`, `src`, `alt`, `title`, `for`, `name`, `role`, `tabindex`,
-`x-dispatch`, `required`, `checked`, `placeholder`, `type`, `start`, `width`,
-`height`, `align` - there is no `style` or `class`, so an inline-coloured
-`<span>` is stripped and the text renders flat. A fence, by contrast, is
-tokenised by a TextMate grammar, and the grammar's colours are what you see.
+There is no TextMate grammar and no fenced code block any more. The old form
+tagged the label `systemverilog-hover` and let a generated grammar re-derive the
+colours from the text, which cannot tell a net from a register: the same word is
+either, depending on what the parser resolved, so it guessed some port names.
 
-`syntaxes/systemverilog.tmLanguage.json` is **generated** from C#:
+The inline form works because of two properties of VS Code's markdown
+sanitizer:
 
-| Input | Source |
-|---|---|
-| colours | `SystemVerilogCore/Documents/VerilogColorPalette.cs` |
-| keywords / types | `SystemVerilogCore/Documents/HoverGrammar.cs` |
+- it keeps `color` and `background-color` (6-digit hex) on a `<span>`, and drops
+  every other CSS property - **including a whole `style` attribute that holds
+  one**, so the renderer emits `color` only and nothing else
+  (microsoft/vscode#121497);
+- it needs `supportHtml` on the `MarkdownString`. The extension sets that
+  property when the body carries a coloured span (`isHtmlHover`), and leaves
+  `isTrusted` off - `supportHtml` alone is enough, so hover content stays
+  untrusted.
 
-so the VS Code hover cannot drift from the palette the desktop editor paints
-with (both read the same `VerilogColorPalette`). Regenerate it after changing
-either:
+Every text run is HTML-encoded by
+`SystemVerilogCore/Documents/VerilogLabelHtml.cs` before it is sent, because a
+label carries file content (signal names, comments). A crafted `.sv` file cannot
+inject markup into a hover.
 
-```bash
-npm run generate-hover-grammar   # rewrite the grammar
-npm run check-hover-grammar      # fail if it is stale
-```
-
-`npm run vsix` runs the generator before packaging, and `npm run
-check-hover-grammar` fails when the committed file is stale.
-`SystemVerilogLanguageServer.Tests/HoverGrammarTests` pins the same properties
-(stale file, un-contributed language, scope/colour mismatch, uncompilable
-regex).
-
-> The grammar is contributed for its own language id, deliberately **not** for
-> `systemverilog`: contributing a grammar for the editor language would take
-> syntax highlighting away from the semantic tokens.
+The palette itself lives in `SystemVerilogCore/Documents/VerilogColorPalette.cs`
+and is the same one the semantic tokens use, so a hover cannot drift from the
+editor's own highlighting.
 
 ## Snippets
 

@@ -28,13 +28,6 @@
   ],
   "main": "./extension.js",
   "contributes": {
-    "grammars": [
-      {
-        "language": "systemverilog-hover",
-        "scopeName": "source.systemverilog.hover",
-        "path": "./syntaxes/systemverilog.tmLanguage.json"
-      }
-    ],
     "submenus": [
       {
         "id": "systemverilogLsp.hierarchySubmenu.add",
@@ -629,12 +622,6 @@
           ".v",
           ".vh"
         ]
-      },
-      {
-        "id": "systemverilog-hover",
-        "aliases": [
-          "SystemVerilog (hover)"
-        ]
       }
     ],
     "configurationDefaults": {
@@ -670,11 +657,6 @@
           "type": "string",
           "default": "",
           "description": "Path to a wrapper.settings.yaml. Leave empty to use the wrapper's own search (next to the executable, then %APPDATA%/RtlEditor2). Set this to keep one settings file for every workspace."
-        },
-        "systemverilogLsp.hoverHtml": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "Colour hover popups with the parser's own palette (inline HTML) instead of a fenced code block whose colours a TextMate grammar re-derives from the text. The HTML form is more accurate: the grammar cannot tell a net from a register, so the fenced form guesses some port names.\n\nVS Code's markdown sanitizer keeps only `color` and `background-color` (6-digit hex); `class` and every other CSS property are removed by design, and a `style` attribute containing one is dropped whole. The server therefore emits only `color`, and the extension sets `supportHtml` on the hover markdown. `isTrusted` is deliberately left off - `supportHtml` alone keeps the colours, so hover content is not trusted.\n\nEvery label is HTML-encoded before it is sent, so a crafted source file cannot inject markup. Set this to `false` to use the plain fenced block instead."
         }
       }
     }
@@ -684,8 +666,6 @@
     "check-menu": "node scripts/generate-hierarchy-menu.js --check",
     "generate-icons": "node scripts/generate-badge-icons.js",
     "check-icons": "node scripts/generate-badge-icons.js --check",
-    "generate-hover-grammar": "node scripts/generate-hover-grammar.js",
-    "check-hover-grammar": "node scripts/generate-hover-grammar.js --check",
     "bundle-server": "node scripts/bundle-server.js",
     "vsix": "node scripts/make-vsix.js",
     "vsix:fast": "node scripts/make-vsix.js --skip-bundle",

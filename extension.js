@@ -901,14 +901,7 @@ function wireClient(client, spawnFailed) {
             processId: process.pid,
             rootUri: workspaceRootUri(),
             workspaceFolders: workspaceFolderParams(),
-            capabilities: {
-                // Tell the server whether hovers may be inline-coloured HTML.
-                // Only this side knows whether it will mark the markdown
-                // trusted, so the choice is made here and stated once, at
-                // initialize; a server that does not know the flag keeps the
-                // fenced form, which needs no trust.
-                experimental: { rtlHoverHtml: hoverHtmlEnabled() },
-            },
+            capabilities: {},
         }, 120000),
         spawnFailed,
     ]).then((result) => {
@@ -1009,32 +1002,24 @@ function positionParams(doc, pos, extra) {
     }, extra || {});
 }
 
-/** Whether the user asked for inline-coloured hover popups. */
-function hoverHtmlEnabled() {
-    return vscode.workspace
-        .getConfiguration('systemverilogLsp')
-        .get('hoverHtml', true) === true;
-}
-
 /**
- * True when a hover body carries the HTML the server renders for inline
- * colours (a `<div style="...">` wrapper), as opposed to a fenced code block.
+ * True when a hover body carries the inline-coloured HTML the server renders
+ * (a run of `<span style="color:...;">`), as opposed to plain markdown.
  *
- * <p>Keyed on the markup, not on the setting: the server decides the form, and a
- * plain fence must never be marked trusted.</p>
+ * <p>Keyed on the markup, not on a setting: the server decides what it sends,
+ * and markdown that carries no colours must not get `supportHtml`.</p>
  */
 function isHtmlHover(text) {
     if (typeof text !== 'string') return false;
-    // Either wrapper counts: the server may emit a <div> around a label or a
-    // bare <span> for a diagnostic line. Keying on one exact tag made the
-    // trust flags silently not apply.
+    // A bare run of coloured spans is the only styling the markdown sanitizer
+    // keeps (microsoft/vscode#121497), so it is what identifies the form.
     return text.indexOf('<span style="color:') >= 0;
 }
 
 // Bumped whenever provideHover's markdown handling changes, so the log proves
 // WHICH build of this file answered. A missing/changed marker means VS Code is
 // running an older copy (a stale extension host, or a different install).
-const HOVER_IMPL_VERSION = 'v6-final';
+const HOVER_IMPL_VERSION = 'v7-html-only';
 
 function provideHover(doc, pos) {
     logLine('provideHover ' + HOVER_IMPL_VERSION + ' @ ' + pos.line + ':' + pos.character);
@@ -1054,15 +1039,13 @@ function provideHover(doc, pos) {
         //
         // Only `color` / `background-color` survive the sanitizer (6-digit hex);
         // `class` and other CSS properties are removed by design
-        // (microsoft/vscode#121497).
+        // (microsoft/vscode#121497). The server therefore emits only `color`.
         //
         // isTrusted is NOT needed. An earlier attempt set it to false and saw no
         // colour, but that build also had a semicolon-less `color`, a wrapping
         // div and a raw carriage return - the trust flag was never the cause.
         // With the markup valid, supportHtml alone renders the colours, so the
         // hover content stays untrusted.
-        //
-
         const md = new vscode.MarkdownString(body);
         if (html) {
             // supportHtml alone: the sanitizer keeps `color` / `background-color`

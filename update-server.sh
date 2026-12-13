@@ -361,24 +361,9 @@ verify() {
         echo "          run: npm run generate-menu"
     fi
 
-    # Same class of failure as the menu manifest: the hover code-block colours
-    # live in syntaxes/systemverilog.tmLanguage.json, generated from the C#
-    # palette. A stale copy shows hover code blocks in the previous colours and
-    # nothing reports it. Not fatal either.
-    echo "  hover grammar:"
-    if [ -f "$MANIFEST_SERVER" ]; then
-        if dotnet "$(to_native_path "$MANIFEST_SERVER")" \
-            --check-hover-grammar "$(to_native_path "$EXT_DIR")" >/dev/null 2>&1; then
-            echo "  [ok] syntaxes/systemverilog.tmLanguage.json matches the C# palette"
-        else
-            echo "  [warn] the hover grammar is out of date. Hover code blocks will"
-            echo "         keep the previous colours until it is regenerated:"
-            echo "           cd RtlEditorVscodeExtension && npm run generate-hover-grammar"
-        fi
-    else
-        echo "  skipped (no server build at $MANIFEST_SERVER)"
-        echo "          run: npm run generate-hover-grammar"
-    fi
+    # The hover needs no generated file any more: the label is inline HTML
+    # carrying the palette index the parser recorded, so there is no grammar to
+    # regenerate and nothing to check here.
 }
 
 # ---- 0. --check ------------------------------------------------------------

@@ -104,7 +104,6 @@ goto :parse_args
 if "%CHECK_ONLY%"=="1" (
     call :report_size
     call :verify_menu_manifest
-    call :verify_hover_grammar
     goto :finish
 )
 
@@ -169,7 +168,6 @@ echo.
 call :report_size
 call :verify
 call :verify_menu_manifest
-call :verify_hover_grammar
 
 :finish
 echo.
@@ -338,23 +336,6 @@ if "%ERRORLEVEL%"=="0" (
 )
 goto :eof
 
-:verify_hover_grammar
-rem Same class of failure as the menu manifest: the hover code-block colours
-rem live in syntaxes/systemverilog.tmLanguage.json, which is generated from the
-rem C# palette. A stale copy shows hover code blocks in the previous colours and
-rem nothing reports it. Also NOT fatal (the server itself is fine).
-echo   hover grammar:
-if not exist "%SERVER_EXE%" (
-    echo   skipped ^(no server published yet^)
-    goto :eof
-)
-dotnet "%SERVER_EXE%" --check-hover-grammar "%EXT_DIR%" >nul 2>nul
-if "%ERRORLEVEL%"=="0" (
-    echo   [ok] syntaxes/systemverilog.tmLanguage.json matches the C# palette
-) else (
-    echo   [warn] the hover grammar is out of date. Hover code blocks will keep
-    echo          the previous colours until it is regenerated:
-    echo            cd RtlEditorVscodeExtension
-    echo            npm run generate-hover-grammar
-)
-goto :eof
+rem The hover needs no generated file any more: the label is inline HTML carrying
+rem the palette index the parser recorded, so there is no grammar to regenerate
+rem and nothing to check here.
