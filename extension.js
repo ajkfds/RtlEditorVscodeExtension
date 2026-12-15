@@ -42,6 +42,20 @@ try {
     uiViewLoadError = err;
 }
 
+// The live parse log (a second Output channel the server pushes `rtl/log` into).
+// Loaded defensively for the same reason: a broken module here must only disable
+// the log, not the whole extension.
+let parseLogViewModule = null;
+let parseLogViewLoadError = null;
+try {
+    parseLogViewModule = require('./parseLogView');
+} catch (err) {
+    parseLogViewLoadError = err;
+}
+
+// Created in activateCore() once the client factory is available.
+let parseLogViewRef = null;
+
 let log = null;
 let logFilePath = null;
 // Directory of the extension's own log file, recorded by initLog(). The crash
@@ -886,6 +900,19 @@ function wireClient(client, spawnFailed) {
         if (hierarchyProviderRef) hierarchyProviderRef.refreshTree();
     });
 
+    // The live parse log: the server pushes the lines it wrote (see
+    // LspHandler.Log.cs). Appending them is the whole job - which line is worth
+    // logging, and how it is coloured, is decided on the C# side.
+    client.onNotification('rtl/log', (params) => {
+        if (!parseLogViewRef) return;
+        try {
+            parseLogViewRef.handleNotification(params);
+        } catch (e) {
+            // A renderer failure must not take the session down.
+            logLine('rtl/log handler failed: ' + (e && e.message));
+        }
+    });
+
     client.onNotification('textDocument/publishDiagnostics', (params) => {
         const uri = vscode.Uri.parse(params.uri);
         const diags = (params.diagnostics || []).map((d) => {
@@ -1681,6 +1708,34 @@ function activateCore(context) {
             vscode.window.showInformationMessage('Log file path copied: ' + logFilePath);
         })
     );
+
+    // The SERVER's live log (parses, hierarchy walks, timings) in its own
+    // channel. Created here so `parseLogViewRef` exists before the first
+    // `rtl/log` push can arrive; the channel itself is only made when something
+    // is actually appended (see parseLogView.js).
+    if (parseLogViewModule) {
+        parseLogViewRef = parseLogViewModule.createParseLogView(context, () => ensureClient(), logLine);
+        context.subscriptions.push(
+            vscode.commands.registerCommand('systemverilogLsp.showParseLog', () => {
+                if (parseLogViewRef) parseLogViewRef.show();
+            })
+        );
+        // The setting is the on/off switch for the PUSH: with it off the server
+        // collects nothing, so a user who does not want the buffer gets it back.
+        context.subscriptions.push(
+            vscode.workspace.onDidChangeConfiguration((e) => {
+                if (!e || !e.affectsConfiguration('systemverilogLsp.parseLog')) return;
+                if (!parseLogViewRef) return;
+                if (parseLogViewRef.isEnabled()) {
+                    parseLogViewRef.show();
+                } else {
+                    parseLogViewRef.hide();
+                }
+            })
+        );
+    } else {
+        crashLog('require(./parseLogView)', parseLogViewLoadError);
+    }
 
     // RTL Hierarchy tree view (NavigatePanel equivalent). The standard File
     // Explorer cannot be extended with instance children, so the hierarchy is

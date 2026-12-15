@@ -274,6 +274,11 @@
       {
         "command": "systemverilogLsp.showLogFilePath",
         "title": "SystemVerilog LSP: Copy Log File Path"
+      },
+      {
+        "command": "systemverilogLsp.showParseLog",
+        "title": "SystemVerilog LSP: Show Parse Log (live)",
+        "icon": "$(pulse)"
       }
     ],
     "menus": {
@@ -480,6 +485,11 @@
           "group": "navigation"
         },
         {
+          "command": "systemverilogLsp.showParseLog",
+          "when": "view == systemverilogLsp.hierarchy",
+          "group": "navigation"
+        },
+        {
           "command": "systemverilogLsp.showNodeMenu",
           "when": "view == systemverilogLsp.hierarchy",
           "group": "navigation"
@@ -662,6 +672,17 @@
           "type": "boolean",
           "default": false,
           "description": "Keep one SystemVerilog / Verilog editor open at a time. When the RTL Hierarchy opens another file, the previous editor is closed first, so tabs do not pile up. Files with unsaved changes are left open, and the language server keeps its parse result and diagnostics for every file either way (only the VS Code tab is closed)."
+        },
+        "systemverilogLsp.parseLog": {
+          "type": "boolean",
+          "default": true,
+          "description": "Collect the server's live parse log (parses, hierarchy walks, timings) and show it in the 'SystemVerilog Parse Log' output channel. Turn this off to stop collecting entirely. The log is separate from the 'SystemVerilog LSP' channel, which is the extension's own transport log."
+        },
+        "systemverilogLsp.parseLogCapacity": {
+          "type": "number",
+          "default": 4000,
+          "minimum": 100,
+          "description": "How many log lines the server keeps before dropping the oldest. Only used when systemverilogLsp.parseLog is on. A larger value keeps more history; the buffer is what lets 'Show Parse Log' reveal what happened before it was opened."
         }
       }
     }
