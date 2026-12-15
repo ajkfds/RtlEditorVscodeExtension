@@ -152,7 +152,13 @@ class MessageViewProvider {
         this.panelId = (opened && opened.panelId) || null;
 
         if (opened && opened.tree && this.view) {
-            this.view.webview.postMessage({ type: 'render', tree: opened.tree });
+            // `tones` rides along: this page was built before any form existed,
+            // so the palette arrives with each rebuild (the renderer merges it).
+            this.view.webview.postMessage({
+                type: 'render',
+                tree: opened.tree,
+                tones: opened.tones,
+            });
         }
     }
 
@@ -200,7 +206,11 @@ class MessageViewProvider {
         }
 
         if (result && result.tree && this.view) {
-            this.view.webview.postMessage({ type: 'render', tree: result.tree });
+            this.view.webview.postMessage({
+                type: 'render',
+                tree: result.tree,
+                tones: result.tones,
+            });
         }
     }
 

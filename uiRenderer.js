@@ -33,9 +33,15 @@ function buildRendererScript(options) {
     ];
     const handledJson = JSON.stringify(handled);
 
+    // The palette for UiText.tone, exactly as the server's rtl/theme sent it.
+    // Embedded with the tree so a coloured run needs no extra round trip, and
+    // escaped the same way (the tree may contain file content).
+    const toneJson = JSON.stringify(options.tones || {}).replace(/</g, '\\u003c');
+
     return `
   const vscode = acquireVsCodeApi();
   let TREE = ${treeJson};
+  const TONE_TABLE = ${toneJson};
 
   // ---- rendering ---------------------------------------------------
   // Pure mapping: node -> DOM. No decision about what a node *means*.
@@ -62,6 +68,10 @@ function buildRendererScript(options) {
         if (node.noWrap) el.classList.add('nowrap');
         el.textContent = node.text == null ? '' : String(node.text);
         applyCommon(el, node);
+        // The parser's palette slot for this run, if the server sent one. The
+        // colour comes from the tone table the server ships (rtl/theme), so the
+        // webview holds no palette of its own - see TONES below.
+        applyTone(el, node.tone);
         return el;
       }
       case 'button': {
@@ -106,6 +116,21 @@ function buildRendererScript(options) {
       case 'warning': return ' warning';
       default: return '';
     }
+  }
+
+  // TONE_TABLE (declared above, from options.tones) maps a tone name to
+  // '#RRGGBB'. It comes from the SERVER: the webview cannot read
+  // editor.semanticTokenColorCustomizations, and a palette copied here would
+  // recolour the editor without recolouring the form the first time the palette
+  // changed. An unknown tone paints nothing (the default foreground), which is
+  // what a newer server's new slot should look like on an older client.
+  function applyTone(el, tone) {
+    if (!tone) return;
+    const color = TONE_TABLE[tone];
+    if (!color) return;
+    // Only the colour property, and only from the server's table: this is a
+    // palette index the parser recorded, never text from the document.
+    el.style.color = color;
   }
 
   function applyCommon(el, node) {
@@ -163,8 +188,16 @@ function buildRendererScript(options) {
     const message = event.data;
     if (!message || message.type !== 'render') return;
     TREE = message.tree;
+    // A re-render (the Messages pane posts every rebuild) carries its own tone
+    // table, because that pane's page was built before any form existed. A host
+    // that baked the table in at load time simply keeps it.
+    if (message.tones) mergeTones(message.tones);
     render();
   });
+
+  function mergeTones(tones) {
+    for (const key of Object.keys(tones)) TONE_TABLE[key] = tones[key];
+  }
 
   render();
   document.body.focus();
@@ -236,6 +269,8 @@ const RENDERER_CSS = `
  * @param {string} [options.extraCss]
  */
 function buildDocument(options) {
+    // `tones` reaches the renderer through buildRendererScript (it is embedded
+    // in the page), so nothing else has to be threaded here.
     const script = buildRendererScript(options);
     return `<!DOCTYPE html>
 <html lang="en">

@@ -105,6 +105,10 @@ async function showUiForm(deps, options) {
     panel.webview.html = uiRenderer.buildDocument({
         nonce: createNonce(),
         tree: opened.tree,
+        // The palette for UiText.tone. The webview cannot read
+        // editor.semanticTokenColorCustomizations, so the server sends it with
+        // the form (see rtl/ui/open's `tones`).
+        tones: opened.tones,
     });
 
     // When the panel goes away the server must forget the session: a closed form
