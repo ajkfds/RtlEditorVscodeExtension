@@ -13,33 +13,53 @@
 // Mixing them would mean one stream where the client's own chatter and the
 // server's parse tail interleave, and neither can be read on its own.
 //
-// Colours: VS Code renders ANSI SGR codes in an Output channel, and the server
-// sends a SEMANTIC token (`error` / `warning` / ...), never a colour - the data
-// layer must not name a UI concept. The mapping lives here, which is the same
-// split as UiStyle / VerilogColorType: C# says what it is, the host says how it
-// looks.
+// Colours: the server sends a SEMANTIC token (`error` / `warning` / ...), never
+// a colour - the data layer must not name a UI concept. The mapping lives here,
+// which is the same split as UiStyle / VerilogColorType: C# says what it is, the
+// host says how it looks.
 //
-// NOTHING here parses, filters or decides. A line arrives, it is appended.
+// How the colour actually gets on screen: a plain `createOutputChannel` does NOT
+// interpret ANSI - writing SGR codes into one prints the escape characters
+// verbatim. Only a **LogOutputChannel** (`{ log: true }`) is coloured, and it
+// colours by SEVERITY (trace / debug / info / warning / error) rather than by
+// escape code. So the semantic token is mapped onto one of those levels and the
+// channel paints it with the user's theme. That also means the palette is the
+// theme's, not a hard-coded one, which is what this extension wants everywhere
+// else.
+//
+// NOTHING here parses, filters or decides. A line arrives, it is appended at the
+// level its token names.
 
 const vscode = require('vscode');
 
 /**
- * ANSI SGR codes per semantic colour.
+ * The channel method that appends at a semantic colour's severity.
  *
- * 256-colour indexes (38;5;N) rather than the 16 basic ones: the basic palette
- * is remapped by the user's terminal theme, so "yellow" can render as a muddy
- * olive in a light theme. These indexes are close to VS Code's own chart colours
- * and stay readable on both backgrounds.
+ * `LogOutputChannel` has exactly five levels and no `appendLine`, so the six
+ * tokens collapse onto them:
+ *
+ * | token     | method           | why                                   |
+ * |-----------|------------------|---------------------------------------|
+ * | `error`   | `error`          | a parse that failed                   |
+ * | `warning` | `warn`           | a parse that succeeded with messages   |
+ * | `success` | `info`           | a normal, good event                   |
+ * | `info`    | `info`           | a normal event                         |
+ * | `debug`   | `debug`          | internal detail, dimmed by the theme   |
+ * | `muted`   | `debug`          | same: context the user rarely wants    |
+ *
+ * `success` cannot get its own colour: VS Code has no "success" severity. It
+ * goes to `info` rather than inventing a level, so a green line is the one
+ * thing this channel cannot show - and `info` is already the "nothing is wrong"
+ * colour, which is what `success` means.
  */
-const ANSI = {
-    debug: '\u001b[38;5;244m',    // grey
-    muted: '\u001b[38;5;244m',    // grey
-    info: '\u001b[38;5;75m',      // blue
-    success: '\u001b[38;5;114m',  // green
-    warning: '\u001b[38;5;179m',  // amber
-    error: '\u001b[38;5;203m',    // red
+const LEVEL = {
+    debug: 'debug',
+    muted: 'debug',
+    info: 'info',
+    success: 'info',
+    warning: 'warn',
+    error: 'error',
 };
-const ANSI_RESET = '\u001b[0m';
 
 /** Whether `systemverilogLsp.parseLog` is on (read per push, so it is live). */
 function isEnabled() {
@@ -89,21 +109,40 @@ function createParseLogView(context, ensureClient, log) {
      */
     function ensureChannel() {
         if (channel) return channel;
-        channel = vscode.window.createOutputChannel('SystemVerilog Parse Log');
+        // `{ log: true }` is what makes it a LogOutputChannel: coloured by
+        // severity, with a level filter in the UI. A plain channel would print
+        // the escape codes verbatim (there are none any more, but it also would
+        // not colour anything).
+        channel = vscode.window.createOutputChannel('SystemVerilog Parse Log', { log: true });
         context.subscriptions.push(channel);
         return channel;
     }
 
-    /** Appends one already-formatted line, guarded like logLine() in extension.js. */
+    /**
+     * Appends one line at the severity its colour names.
+     *
+     * Guarded like logLine() in extension.js: the channel is closed once the
+     * extension host is being torn down, and throwing here would become an
+     * uncaughtException that aborts the whole host (exit code 134).
+     */
     function append(colour, text) {
         const target = ensureChannel();
-        const prefix = ANSI[colour] || ANSI.info;
+        const level = LEVEL[colour] || 'info';
         try {
-            target.appendLine(prefix + text + ANSI_RESET);
+            // A LogOutputChannel has no appendLine: each line goes through the
+            // method for its severity, which is what the theme colours.
+            if (typeof target[level] === 'function') {
+                target[level](text);
+                return;
+            }
+            // An older VS Code (or a plain channel, if the option was ignored)
+            // has appendLine only. The text still arrives, just uncoloured -
+            // better than losing it.
+            if (typeof target.appendLine === 'function') {
+                target.appendLine(text);
+            }
         } catch (e) {
-            // The channel is closed once the extension host is being torn down.
-            // Throwing here would become an uncaughtException, which aborts the
-            // whole host (exit code 134) - the same failure logLine() guards.
+            // Channel closed (see above).
         }
     }
 
@@ -206,4 +245,4 @@ function createParseLogView(context, ensureClient, log) {
     return { start, onClientReady, handleNotification, show, hide, isEnabled, append };
 }
 
-module.exports = { createParseLogView, ANSI, ANSI_RESET, formatTime };
+module.exports = { createParseLogView, LEVEL, formatTime };
