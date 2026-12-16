@@ -78,6 +78,15 @@ function createParseLogView(context, ensureClient, log) {
     // once per session rather than on every show().
     let enabledOnServer = false;
 
+    /**
+     * The channel, created on first use.
+     *
+     * <b>Created eagerly at activation</b> (see <see cref="start"/>), not on the
+     * first appended line: VS Code only lists an output channel in the Output
+     * dropdown once it EXISTS, so a lazily created one is invisible until the
+     * user runs the command - and a user who looks for "SystemVerilog Parse Log"
+     * in the dropdown reasonably concludes the feature is missing.
+     */
     function ensureChannel() {
         if (channel) return channel;
         channel = vscode.window.createOutputChannel('SystemVerilog Parse Log');
@@ -121,6 +130,36 @@ function createParseLogView(context, ensureClient, log) {
     }
 
     /**
+     * Creates the channel. <b>Called at activation.</b>
+     *
+     * This is what makes "SystemVerilog Parse Log" appear in the Output
+     * dropdown: VS Code lists a channel only once it exists, so creating it
+     * lazily on the first appended line (or on the command) left it invisible -
+     * a user looking for it reasonably concluded the feature was missing.
+     *
+     * It deliberately does NOT touch the client: activation must not force an
+     * LSP session into existence (that is `ensureClient`'s callers' decision).
+     * The push is turned on by {@link onClientReady} instead.
+     */
+    function start() {
+        ensureChannel();
+    }
+
+    /**
+     * Turns the server's push on, once a session exists.
+     *
+     * Called from the `initialize` handler. The server collects from startup
+     * into a bounded buffer, so the lines written before this point (the
+     * workspace scan, the first parses) are still delivered - they are simply
+     * flushed on the next tick.
+     */
+    function onClientReady() {
+        if (!isEnabled()) return;
+        if (enabledOnServer) return;
+        setServerEnabled(true);
+    }
+
+    /**
      * Handles one `rtl/log` notification.
      *
      * @param {{lines?: Array<{message: string, color: string, time: number}>,
@@ -129,13 +168,10 @@ function createParseLogView(context, ensureClient, log) {
     function handleNotification(params) {
         if (!params || !Array.isArray(params.lines)) return;
 
-        // Append only once the user has asked for the log (show() creates the
-        // channel). Otherwise a channel would pop into the Output dropdown on
-        // the first parse without anybody opening it. The server keeps collecting
-        // into a bounded buffer in the meantime, so show() still reveals what
-        // happened BEFORE it was opened - which is the point of the buffer.
-        if (!channel) return;
-
+        // Appended as they arrive: the point is to watch the server work. The
+        // channel exists from activation, so there is no "nobody is looking"
+        // state to skip - and the server does not push at all when the setting
+        // is off, so an unwanted log costs nothing here either.
         for (const line of params.lines) {
             append(line.color, formatTime(line.time) + ' ' + line.message);
         }
@@ -151,12 +187,14 @@ function createParseLogView(context, ensureClient, log) {
         }
     }
 
-    /** Reveals the channel, turning the push on first if it is off. */
+    /** Reveals the channel (the push is already on from <see cref="start"/>). */
     function show() {
         const target = ensureChannel();
         try { target.show(true); } catch (e) { /* channel closed */ }
 
-        if (!enabledOnServer) setServerEnabled(true);
+        // The server may have been (re)started since activation - a reload
+        // creates a new session whose push is off until asked.
+        if (isEnabled() && !enabledOnServer) setServerEnabled(true);
     }
 
     /** Stops the push (the view was closed or the setting was turned off). */
@@ -165,7 +203,7 @@ function createParseLogView(context, ensureClient, log) {
         setServerEnabled(false);
     }
 
-    return { handleNotification, show, hide, isEnabled, append };
+    return { start, onClientReady, handleNotification, show, hide, isEnabled, append };
 }
 
 module.exports = { createParseLogView, ANSI, ANSI_RESET, formatTime };

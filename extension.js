@@ -981,6 +981,16 @@ function wireClient(client, spawnFailed) {
             logLine('could not read the server legend: ' + (e && e.message));
         }
         client.send('initialized', {});
+        // The session exists now, so the server can be asked to push its log.
+        // It has been collecting since startup, so the lines written before this
+        // point (the workspace scan, the first parses) arrive on the next tick.
+        if (parseLogViewRef) {
+            try {
+                parseLogViewRef.onClientReady();
+            } catch (e) {
+                logLine('parse log enable failed: ' + (e && e.message));
+            }
+        }
         // sync already-open documents
         for (const doc of vscode.workspace.textDocuments) {
             maybeOpenDocument(doc);
@@ -1710,11 +1720,17 @@ function activateCore(context) {
     );
 
     // The SERVER's live log (parses, hierarchy walks, timings) in its own
-    // channel. Created here so `parseLogViewRef` exists before the first
-    // `rtl/log` push can arrive; the channel itself is only made when something
-    // is actually appended (see parseLogView.js).
+    // channel.
+    //
+    // `start()` creates the channel NOW, not on first append: VS Code only lists
+    // an output channel in the Output dropdown once it exists, so a lazily
+    // created one is invisible until the command is run - which reads as "the
+    // feature is missing". The push itself is turned on later, from the
+    // initialize handler (`onClientReady`), so activation does not force a
+    // session into existence.
     if (parseLogViewModule) {
         parseLogViewRef = parseLogViewModule.createParseLogView(context, () => ensureClient(), logLine);
+        parseLogViewRef.start();
         context.subscriptions.push(
             vscode.commands.registerCommand('systemverilogLsp.showParseLog', () => {
                 if (parseLogViewRef) parseLogViewRef.show();
