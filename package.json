@@ -172,6 +172,12 @@
         "icon": "$(terminal)"
       },
       {
+        "command": "systemverilogLsp.hierarchy.parseAllItems",
+        "title": "↻ Parse All Items",
+        "category": "RTL Hierarchy",
+        "icon": "$(refresh)"
+      },
+      {
         "command": "systemverilogLsp.hierarchy.deleteNode",
         "title": "Delete",
         "category": "RTL Hierarchy",
@@ -540,6 +546,21 @@
           "submenu": "systemverilogLsp.hierarchySubmenu.simulation",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
           "group": "010_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.parseAllItems",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFolder",
+          "group": "015_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.parseAllItems",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFile",
+          "group": "015_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.parseAllItems",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
+          "group": "015_hierarchyMenu"
         },
         {
           "command": "systemverilogLsp.hierarchy.deleteNode",

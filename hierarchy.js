@@ -68,6 +68,7 @@ const GENERATED_HIERARCHY_MENU_IDS = [
     'addSystemVerilogModule',
     'addVerilogModule',
     'simulationSetup',
+    'parseAllItems',
     'deleteNode',
     'openInExplorer',
     'copyInstancePath',
