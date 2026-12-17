@@ -732,16 +732,20 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
     //
     // Relying on TreeItem.command alone does not work for expandable nodes:
     // VS Code toggles their expansion on click and does NOT run the command.
-    // Module instances are exactly that case (they have children), so clicking
-    // one only expanded it and the editor never switched. Selection changes on
-    // every click, so drive both actions here.
     //
     // `revealing` guards against re-entrancy: reparseAndRefresh() ends with
     // refreshTree(), which can change the selection again and would otherwise
     // bounce between "open" and "refresh" forever.
     let revealing = false;
-    context.subscriptions.push(view.onDidChangeSelection(async (e) => {
-        const node = e.selection && e.selection.length > 0 ? e.selection[0] : null;
+
+    /**
+     * Opens the node's declaration and re-parses its file.
+     *
+     * Shared by the selection and the expand paths so the two cannot drift
+     * apart: a click reaches one or the other depending on whether the node has
+     * children (see the callers).
+     */
+    async function revealAndReparse(node) {
         if (!node || !node.uri) return;
         if (revealing) return;
         revealing = true;
@@ -764,6 +768,26 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
         } finally {
             revealing = false;
         }
+    }
+
+    context.subscriptions.push(view.onDidChangeSelection(async (e) => {
+        await revealAndReparse(e.selection && e.selection.length > 0 ? e.selection[0] : null);
+    }));
+
+    // Clicking a node that HAS CHILDREN expands it, and VS Code does that
+    // WITHOUT necessarily changing the selection - so onDidChangeSelection alone
+    // misses module instances (they are exactly the nodes with children) while
+    // catching file nodes (leaves). That is the reported difference: clicking a
+    // Verilog file re-parses, clicking a module instance does not.
+    //
+    // TreeItem.command does not help either: VS Code does not run it for an
+    // expandable node it just toggled (see the note above).
+    //
+    // So the expand event drives the same action. It fires only when the node
+    // actually opens, which is what the user did; a collapse is not a click on
+    // the declaration, so it is not handled here.
+    context.subscriptions.push(view.onDidExpandElement(async (e) => {
+        await revealAndReparse(e.element);
     }));
     // The view title shows "No ... files" (viewsWelcome) only when the provider
     // returns nothing; keep the message visible by revealing the view itself.
