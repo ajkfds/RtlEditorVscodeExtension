@@ -208,6 +208,12 @@
         "icon": "$(gear)"
       },
       {
+        "command": "systemverilogLsp.hierarchy.wrapperForm.settings",
+        "title": "Wrapper Settings…",
+        "category": "RTL Hierarchy",
+        "icon": "$(gear)"
+      },
+      {
         "command": "systemverilogLsp.runNodeMenuEntry",
         "title": "Run a specific RTL Hierarchy menu entry",
         "category": "RTL Hierarchy"
@@ -621,6 +627,21 @@
           "command": "systemverilogLsp.hierarchy.showProperty",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
           "group": "060_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.wrapperForm.settings",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFolder",
+          "group": "070_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.wrapperForm.settings",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFile",
+          "group": "070_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.wrapperForm.settings",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
+          "group": "070_hierarchyMenu"
         }
       ]
     },

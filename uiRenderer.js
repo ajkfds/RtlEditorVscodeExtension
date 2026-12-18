@@ -95,6 +95,8 @@ function buildRendererScript(options) {
       }
       case 'divider':
         return document.createElement('hr');
+      case 'input':
+        return renderInput(node);
       default: {
         // Unknown node type: show its text if it has one, so a newer server
         // does not render an empty panel on an older client.
@@ -105,6 +107,53 @@ function buildRendererScript(options) {
         return el;
       }
     }
+  }
+
+  // A labelled text field.
+  //
+  // The value is the SERVER's: every keystroke is forwarded as
+  // { kind: 'input', nodeId, value } and the server answers with a new tree, so
+  // the box is re-rendered from that. The element is deliberately uncontrolled
+  // between renders (no value assignment while it has the focus) because writing
+  // back the round-tripped text would move the caret to the end on every key.
+  //
+  // `multiLine` is the only difference between the two shapes; `readOnly` keeps
+  // the text selectable (a resolved path must be copyable), which is why it is
+  // not `disabled`.
+  function renderInput(node) {
+    const row = document.createElement('div');
+    row.className = 'input-row';
+    applyCommon(row, node);
+
+    const label = document.createElement('label');
+    label.className = 'input-label';
+    label.textContent = node.label == null ? '' : String(node.label);
+    if (node.id) label.setAttribute('for', 'input-' + node.id);
+    row.appendChild(label);
+
+    const field = document.createElement(node.multiLine ? 'textarea' : 'input');
+    if (!node.multiLine) field.type = 'text';
+    if (node.multiLine) field.rows = 4;
+    field.className = 'input-field';
+    if (node.id) field.id = 'input-' + node.id;
+    field.value = node.value == null ? '' : String(node.value);
+    if (node.placeholder) field.placeholder = node.placeholder;
+    field.readOnly = node.readOnly === true;
+    field.disabled = node.enabled === false;
+    if (node.tooltip) field.title = node.tooltip;
+
+    // The keyboard model belongs to the server, so a text field must not let
+    // Enter / arrows reach it as navigation keys: typing is not navigating.
+    field.addEventListener('keydown', (event) => event.stopPropagation());
+
+    // 'input' (not 'change'): the server re-validates on every edit, and 'change'
+    // only fires on blur.
+    field.addEventListener('input', () => {
+      fire(node, 'input', { value: field.value });
+    });
+
+    row.appendChild(field);
+    return row;
   }
 
   function kindClass(kind) {
@@ -257,6 +306,30 @@ const RENDERER_CSS = `
   button.primary:hover:not(:disabled) { opacity: 0.9; }
   button:disabled { opacity: 0.4; cursor: default; }
   hr { border: none; border-top: 1px solid var(--vscode-panel-border); margin: 6px 0; }
+  /*
+   * A labelled field. The label sits above the box rather than beside it: a form
+   * in a narrow panel has more vertical room than horizontal, and a long label
+   * beside a full-width box would squeeze the box to nothing.
+   */
+  .input-row { display: flex; flex-direction: column; gap: 2px; }
+  .input-label { font-size: 0.9em; opacity: 0.8; }
+  .input-field {
+    font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size);
+    color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-input-border, transparent);
+    padding: 3px 6px;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  textarea.input-field {
+    font-family: var(--vscode-editor-font-family);
+    resize: vertical;
+  }
+  .input-field:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+  .input-field:read-only { opacity: 0.85; }
+  .input-field:disabled { opacity: 0.4; }
 `;
 
 /**

@@ -37,11 +37,16 @@ const uiRenderer = require('./uiRenderer');
 async function showUiForm(deps, options) {
     // A node-scoped form describes a node, not a caret position, so it does not
     // need an active editor: the RTL Hierarchy can be used with no file open.
-    const nodeScoped = !!options.node;
+    // A form that is not about a document at all: a host-contributed settings
+    // form opens on a folder / project, where there is nothing to apply edits to
+    // and no active editor to demand. `nodeScoped` and this both leave `doc`
+    // null, which is what the host-action loop below relies on.
+    const documentFree = options.documentFree === true;
+    const nodeScoped = !!options.node || documentFree;
 
     const editor = vscode.window.activeTextEditor;
-    // Null for a node-scoped form: there is no document to apply edits to, which
-    // the host-action loop below relies on.
+    // Null for a node-scoped / document-free form: there is no document to apply
+    // edits to, which the host-action loop below relies on.
     let doc = null;
     if (!nodeScoped) {
         if (!editor) {
@@ -60,7 +65,7 @@ async function showUiForm(deps, options) {
         const client = await deps.ensureClient();
         const params = { kind: options.kind };
 
-        if (nodeScoped) {
+        if (options.node) {
             // The server echoed this node description back from the menu
             // invocation, so the form is opened for exactly the node the user
             // right-clicked.
@@ -70,6 +75,16 @@ async function showUiForm(deps, options) {
             params.instancePath = options.node.instancePath;
             params.relativePath = options.node.relativePath;
             params.fsPath = options.node.fsPath;
+        } else if (documentFree) {
+            // No node and no document: the caller supplied whatever context the
+            // server needs (a folder, a project root, its own arguments).
+            // Forwarded verbatim so one form kind can serve several entry points
+            // without the client knowing any of them.
+            if (options.nodeKind) params.nodeKind = options.nodeKind;
+            if (options.fsPath) params.fsPath = options.fsPath;
+            if (options.relativePath) params.relativePath = options.relativePath;
+            if (options.title) params.title = options.title;
+            if (options.arguments) params.arguments = options.arguments;
         } else {
             params.textDocument = { uri: editor.document.uri.toString() };
             params.position = options.position

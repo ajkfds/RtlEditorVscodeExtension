@@ -79,6 +79,7 @@ const GENERATED_HIERARCHY_MENU_IDS = [
     'wrapperSimulation.showWaveView',
     'wrapperSimulation.openFolder',
     'wrapperSimulation.terminal',
+    'wrapperForm.settings',
 ];
 
 // ---- icons -------------------------------------------------------------
