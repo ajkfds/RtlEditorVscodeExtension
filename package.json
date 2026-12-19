@@ -744,7 +744,8 @@
           "register": "#FF3232",
           "identifier": "#4EC9B0",
           "reference": "#D4D4D4",
-          "annotation": "#C8FF64"
+          "annotation": "#C8FF64",
+          "inactive": "#969696"
         }
       }
     },

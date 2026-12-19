@@ -512,6 +512,21 @@ class HierarchyProvider {
                 : vscode.TreeItemCollapsibleState.Collapsed;
         const item = new vscode.TreeItem(element.label, collapsible);
 
+        // Give EVERY node an explicit, stable id.
+        //
+        // VS Code derives a tree item's identity from `id`, else `resourceUri`,
+        // else the LABEL. Without an explicit id, two nodes with the same label
+        // under different parents are the same item to VS Code: it keeps ONE
+        // expansion state for them and paints them from one TreeItem.
+        //
+        // Measured: one file declaring modA/modB/modC, instantiated as u_a/u_b/u_c
+        // from another file - the three rows shared one expand state and one
+        // highlight, because they were resolved as "the same item" once the
+        // parent's label was the same. `nodeKey` is the tree's own identity
+        // (kind + owning file + instance path), so it is exactly right here, and
+        // it is what `expandedKeys` / `caretByKey` already use.
+        item.id = nodeKey(element);
+
         if (element.contextValue) item.contextValue = element.contextValue;
         if (element.tooltip) item.tooltip = element.tooltip;
         if (element.detail) item.description = element.detail;

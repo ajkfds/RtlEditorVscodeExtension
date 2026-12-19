@@ -250,6 +250,16 @@ function buildRendererScript(options) {
 
   render();
   document.body.focus();
+
+  // Tell the host the page is up and can receive a tree.
+  //
+  // The Messages pane is created with `tree: null` (it has nothing to draw until
+  // the server answers), so it waits for this before its first request. Without
+  // it the pane sat on "waiting" forever: `messageView.js` listens for
+  // { type: 'ready' } and NOTHING sent it. A form opened by a command already
+  // carries its tree, so the extra message is ignored there (the handler checks
+  // the type).
+  vscode.postMessage({ type: 'ready' });
 `;
 }
 

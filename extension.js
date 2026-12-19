@@ -1922,8 +1922,17 @@ function activateCore(context) {
     if (missingReferenceRule) {
         logLine('semanticTokenColorCustomizations has no "reference" rule; rewriting the palette');
     }
+    // Same again for "inactive": builds before it existed have no rule for the
+    // greyed-out blocks, so an instance click greyed NOTHING (the token had no
+    // colour and fell back to the theme, which is the reported "invalid colour
+    // never shows"). The palette is rewritten so existing users pick it up
+    // without editing their settings.
+    const missingInactiveRule = existingRules !== null && existingRules.inactive === undefined;
+    if (missingInactiveRule) {
+        logLine('semanticTokenColorCustomizations has no "inactive" rule; rewriting the palette');
+    }
     if (!existingColors.globalValue && !existingColors.workspaceValue
-        || prevDefault || missingAnnotationRule || missingReferenceRule) {
+        || prevDefault || missingAnnotationRule || missingReferenceRule || missingInactiveRule) {
         withClient(async () => {
             const theme = await client.request('rtl/theme', {});
             if (!theme || !theme.rules) {
