@@ -1239,9 +1239,14 @@ function toLocations(items) {
 //
 // SystemVerilogLanguageServer.Tests/ExtensionLegendTests.cs parses this literal
 // and fails when it drifts from the server's SemanticTokenTypes.
+// 'inactive' is the parser's ColorType.Inactivated: a building block that is not
+// the one the document is currently shown as (an instance click greys the other
+// modules of the same file). It must stay LAST - this array is indexed by the
+// server's TokenTypes enum value, so inserting it anywhere else shifts every
+// later index by one and the tokens are decoded as the wrong type.
 let tokenTypesByIndex = ['keyword', 'comment', 'string', 'number', 'macro',
     'function', 'type', 'variable', 'property', 'parameter', 'register', 'identifier',
-    'reference', 'annotation'];
+    'reference', 'annotation', 'inactive'];
 
 // Disposables of the currently registered semantic-token providers. They are
 // replaced (not just pushed onto context.subscriptions) when the server's
