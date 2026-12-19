@@ -312,6 +312,10 @@ class HierarchyProvider {
         this.revealedLogOnce = false;
         this._onDidChangeTreeData = new vscode.EventEmitter();
         this.onDidChangeTreeData = this._onDidChangeTreeData.event;
+        // Nodes the user has expanded, so refreshTree() can invalidate them:
+        // firing the root alone leaves every expanded node on its cached
+        // children (see refreshTree).
+        this.expandedNodes = new Set();
         this.lastError = null;
         // set by refresh(): the next top-level fetch asks the server to
         // re-scan the workspace roots from disk (picking up files created or
@@ -332,15 +336,43 @@ class HierarchyProvider {
         this.lastError = null;
         this.pendingRescan = true;
         this._onDidChangeTreeData.fire(undefined);
+        // The root is not in `expandedNodes` (it has no item), so firing it
+        // above and the items here covers the whole visible tree exactly once.
+        for (const node of this.expandedNodes) {
+            this._onDidChangeTreeData.fire(node);
+        }
     }
 
     /**
      * Redraws the tree without touching the disk, for events that only changed
      * the parse result of files already known to the server (e.g. didSave).
+     *
+     * <p>
+     * <b>Every expanded node, not just the root.</b> Firing with `undefined`
+     * invalidates the ROOT only, so VS Code re-asks `getChildren(undefined)` and
+     * every expanded node below it keeps the children it already fetched. That
+     * is enough for "a file appeared / disappeared", but not for "an instance
+     * gained a child": the node the user is looking at is several levels down
+     * and was never re-requested, so a newly added instance never appeared until
+     * the node was collapsed and re-expanded. Measured on a clicked module whose
+     * source was edited: the server had the new child, the tree did not show it.
+     * </p>
+     *
+     * <p>
+     * The expanded nodes are re-fired individually. VS Code coalesces the
+     * events, and a node that is no longer in the tree is simply ignored, so
+     * this costs one `rtl/hierarchy` request per expanded node - which is the
+     * same work the client does when the user expands them by hand.
+     * </p>
      */
     refreshTree() {
         this.lastError = null;
         this._onDidChangeTreeData.fire(undefined);
+        // The root is not in `expandedNodes` (it has no item), so firing it
+        // above and the items here covers the whole visible tree exactly once.
+        for (const node of this.expandedNodes) {
+            this._onDidChangeTreeData.fire(node);
+        }
     }
 
     /**
@@ -789,7 +821,16 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
     // actually opens, which is what the user did; a collapse is not a click on
     // the declaration, so it is not handled here.
     context.subscriptions.push(view.onDidExpandElement(async (e) => {
+        // Remember it so a server-driven redraw re-asks THIS node: firing the
+        // root alone leaves every expanded node on its cached children (see
+        // refreshTree).
+        if (e && e.element) provider.expandedNodes.add(e.element);
         await revealAndReparse(e.element);
+    }));
+    // ... and forget a collapsed one, so the set does not grow forever and a
+    // redraw does not re-request nodes nobody is looking at.
+    context.subscriptions.push(view.onDidCollapseElement((e) => {
+        if (e && e.element) provider.expandedNodes.delete(e.element);
     }));
     // The view title shows "No ... files" (viewsWelcome) only when the provider
     // returns nothing; keep the message visible by revealing the view itself.
