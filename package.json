@@ -178,26 +178,8 @@
         "icon": "$(refresh)"
       },
       {
-        "command": "systemverilogLsp.hierarchy.deleteNode",
-        "title": "Delete",
-        "category": "RTL Hierarchy",
-        "icon": "$(trash)"
-      },
-      {
-        "command": "systemverilogLsp.hierarchy.openInExplorer",
-        "title": "\uD83D\uDD0D Open in Explorer",
-        "category": "RTL Hierarchy",
-        "icon": "$(folder-opened)"
-      },
-      {
         "command": "systemverilogLsp.hierarchy.copyPath",
         "title": "Copy Path",
-        "category": "RTL Hierarchy",
-        "icon": "$(clippy)"
-      },
-      {
-        "command": "systemverilogLsp.hierarchy.copyInstancePath",
-        "title": "▶️ Copy Instance Path",
         "category": "RTL Hierarchy",
         "icon": "$(clippy)"
       },
@@ -206,6 +188,30 @@
         "title": "Property",
         "category": "RTL Hierarchy",
         "icon": "$(gear)"
+      },
+      {
+        "command": "systemverilogLsp.hierarchy.copyInstancePath",
+        "title": "▶️ Copy Instance Path",
+        "category": "RTL Hierarchy",
+        "icon": "$(clippy)"
+      },
+      {
+        "command": "systemverilogLsp.hierarchy.openInExplorer",
+        "title": "\uD83D\uDD0D Open in Explorer",
+        "category": "RTL Hierarchy",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "systemverilogLsp.hierarchy.deleteNode",
+        "title": "Delete",
+        "category": "RTL Hierarchy",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "systemverilogLsp.hierarchy.removeFromWorkspace",
+        "title": "Remove from Workspace",
+        "category": "RTL Hierarchy",
+        "icon": "$(close)"
       },
       {
         "command": "systemverilogLsp.hierarchy.wrapperForm.settings",
@@ -546,86 +552,86 @@
         {
           "submenu": "systemverilogLsp.hierarchySubmenu.simulation",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFile",
-          "group": "010_hierarchyMenu"
+          "group": "020_hierarchyMenu"
         },
         {
           "submenu": "systemverilogLsp.hierarchySubmenu.simulation",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
-          "group": "010_hierarchyMenu"
+          "group": "020_hierarchyMenu"
         },
         {
           "command": "systemverilogLsp.hierarchy.parseAllItems",
-          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFolder",
-          "group": "015_hierarchyMenu"
-        },
-        {
-          "command": "systemverilogLsp.hierarchy.parseAllItems",
-          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFile",
-          "group": "015_hierarchyMenu"
-        },
-        {
-          "command": "systemverilogLsp.hierarchy.parseAllItems",
-          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
-          "group": "015_hierarchyMenu"
-        },
-        {
-          "command": "systemverilogLsp.hierarchy.deleteNode",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFolder",
           "group": "020_hierarchyMenu"
         },
         {
-          "command": "systemverilogLsp.hierarchy.deleteNode",
+          "command": "systemverilogLsp.hierarchy.parseAllItems",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFile",
           "group": "020_hierarchyMenu"
         },
         {
-          "command": "systemverilogLsp.hierarchy.openInExplorer",
+          "command": "systemverilogLsp.hierarchy.parseAllItems",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
+          "group": "020_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.copyPath",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFolder",
           "group": "040_hierarchyMenu"
         },
         {
-          "command": "systemverilogLsp.hierarchy.openInExplorer",
+          "command": "systemverilogLsp.hierarchy.copyPath",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFile",
           "group": "040_hierarchyMenu"
         },
         {
-          "command": "systemverilogLsp.hierarchy.openInExplorer",
+          "command": "systemverilogLsp.hierarchy.copyPath",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
           "group": "040_hierarchyMenu"
         },
         {
-          "command": "systemverilogLsp.hierarchy.copyPath",
+          "command": "systemverilogLsp.hierarchy.showProperty",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFolder",
-          "group": "050_hierarchyMenu"
+          "group": "040_hierarchyMenu"
         },
         {
-          "command": "systemverilogLsp.hierarchy.copyPath",
+          "command": "systemverilogLsp.hierarchy.showProperty",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFile",
-          "group": "050_hierarchyMenu"
+          "group": "040_hierarchyMenu"
         },
         {
-          "command": "systemverilogLsp.hierarchy.copyPath",
+          "command": "systemverilogLsp.hierarchy.showProperty",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
-          "group": "050_hierarchyMenu"
+          "group": "040_hierarchyMenu"
         },
         {
           "command": "systemverilogLsp.hierarchy.copyInstancePath",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
-          "group": "050_hierarchyMenu"
+          "group": "040_hierarchyMenu"
         },
         {
-          "command": "systemverilogLsp.hierarchy.showProperty",
+          "command": "systemverilogLsp.hierarchy.openInExplorer",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFolder",
+          "group": "040_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.openInExplorer",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFile",
+          "group": "040_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.openInExplorer",
+          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
+          "group": "040_hierarchyMenu"
+        },
+        {
+          "command": "systemverilogLsp.hierarchy.deleteNode",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFolder",
           "group": "060_hierarchyMenu"
         },
         {
-          "command": "systemverilogLsp.hierarchy.showProperty",
+          "command": "systemverilogLsp.hierarchy.deleteNode",
           "when": "view == systemverilogLsp.hierarchy && viewItem == rtlFile",
-          "group": "060_hierarchyMenu"
-        },
-        {
-          "command": "systemverilogLsp.hierarchy.showProperty",
-          "when": "view == systemverilogLsp.hierarchy && viewItem == rtlInstance",
           "group": "060_hierarchyMenu"
         },
         {

@@ -70,6 +70,7 @@ const GENERATED_HIERARCHY_MENU_IDS = [
     'simulationSetup',
     'parseAllItems',
     'deleteNode',
+    'removeFromWorkspace',
     'openInExplorer',
     'copyInstancePath',
     'copyPath',
@@ -934,6 +935,28 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
                 // opens a newly created module too).
                 if (content) await openAt(uri.toString(), 0, 0);
                 return true;
+            }
+
+            case 'removeWorkspaceFolder': {
+                // Takes the FOLDER OUT OF THE WINDOW; nothing on disk is touched.
+                // The server cannot do this - only the host knows which folders it
+                // opened - so it answers with this operation and the decision
+                // stays there.
+                const folders = vscode.workspace.workspaceFolders || [];
+                const target = folders.find(
+                    (f) => f.uri.fsPath.toLowerCase() === String(operation.path).toLowerCase());
+                if (!target) {
+                    vscode.window.showInformationMessage(
+                        'SystemVerilog LSP: that folder is not in this workspace any more.');
+                    return false;
+                }
+                const index = folders.indexOf(target);
+                const removed = await vscode.workspace.updateWorkspaceFolders(index, 1);
+                if (!removed) {
+                    vscode.window.showInformationMessage(
+                        'SystemVerilog LSP: the folder could not be removed from the workspace.');
+                }
+                return removed;
             }
 
             case 'delete':
