@@ -35,6 +35,9 @@ or build step needed once it is packaged).
   the named port labels such as `.clk`) use the editor's teal `identifier`
   colour; plain references keep their data-object colour (net / variable /
   register / parameter)
+- **Lightweight TextMate highlighting as the first layer** — keywords and
+  comments are coloured the instant a file opens, before the language server has
+  answered. See [Highlighting layers](#highlighting-layers)
 - Diagnostics (parse errors / warnings / notices) as editor squiggles and in the
   Problems panel
 - **RTL Hierarchy** tree view (see below) with the same content as RtlEditor2's
@@ -48,6 +51,39 @@ or build step needed once it is packaged).
 - **Auto Connect** form (see below): every port of an instantiation in one
   panel, with the signal the editor would connect
 
+## Highlighting layers
+
+Colour comes from **two layers**, and the order matters:
+
+| Layer | When it paints | What it knows |
+|---|---|---|
+| **TextMate grammar** (`syntaxes/*.tmLanguage.json`) | immediately — VS Code tokenises locally | only what the TEXT says: keywords, comments, strings, numbers |
+| **Semantic tokens** (the parser, over LSP) | after the server answers | what each word **is**: net / register / parameter / port / annotation |
+
+VS Code draws semantic tokens **over** TextMate ones, so the grammar is a
+fallback that is replaced the moment the parser's answer arrives. Nothing has to
+be turned off: the same word simply gets the authoritative colour a moment later.
+
+**The grammar is deliberately shallow.** It does **not** colour identifiers,
+types, ports or parameters, because it cannot tell them apart — the same word is
+a net or a register depending on what the parser resolved, and guessing produced
+wrong colours that then changed on screen (that is why the hover grammar was
+removed; see below). Keywords and comments are unambiguous, so they are safe to
+colour early.
+
+Two grammars ship, one per language: `source.systemverilog.lightweight` and
+`source.verilog.lightweight`. They are separate so a `.v` file does not get
+SystemVerilog-only words coloured as keywords. The scope names carry
+`lightweight` so a theme rule can target this layer specifically, and so they can
+never be confused with a semantic-token type name.
+
+`language-configuration.json` is registered for both languages as well, which is
+what makes `Ctrl+/` and bracket matching work before any server response.
+
+`TextMateGrammarTests` pins the contract: the grammar files exist and parse,
+their regexes compile, keywords respect word boundaries, the Verilog grammar does
+not borrow SystemVerilog keywords, and no scope name is a semantic-token type.
+
 ## Hover colours
 
 A hover shows the parser's declaration label as **inline-coloured HTML**: a run
@@ -55,10 +91,15 @@ of `<span style="color:#RRGGBB;">` elements, one per parser run. The colours are
 the palette indices the parser itself recorded, so a net, a register and a
 variable are coloured by what they are - not by what the text looks like.
 
-There is no TextMate grammar and no fenced code block any more. The old form
+There is no fenced code block and no **hover** grammar any more. The old form
 tagged the label `systemverilog-hover` and let a generated grammar re-derive the
 colours from the text, which cannot tell a net from a register: the same word is
 either, depending on what the parser resolved, so it guessed some port names.
+
+(The editor grammar added for the first-paint layer — see
+[Highlighting layers](#highlighting-layers) — is a different thing and does not
+colour hover text: it only colours keywords and comments, which are
+unambiguous.)
 
 The inline form works because of two properties of VS Code's markdown
 sanitizer:

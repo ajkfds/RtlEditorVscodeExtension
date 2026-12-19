@@ -1,0 +1,161 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "SystemVerilog (lightweight)",
+  "scopeName": "source.systemverilog.lightweight",
+  "comment": [
+    "LIGHTWEIGHT, keyword-and-comment only. This is the FIRST layer of the",
+    "highlighting stack, not the last:",
+    "",
+    "  TextMate (this file)  -> paints the instant a file opens, before the",
+    "                           language server has answered anything.",
+    "  semantic tokens       -> the server's parser takes over as soon as its",
+    "                           answer lands (same words, authoritative",
+    "                           colour).",
+    "",
+    "So this grammar must NOT try to be clever. It cannot tell a net from a",
+    "register - the same word is either, depending on what the parser resolved -",
+    "and guessing produced wrong colours that then had to be corrected on screen.",
+    "It colours only what the TEXT alone determines: keywords and comments (plus",
+    "strings and numbers, which are unambiguous and look wrong when left plain).",
+    "",
+    "Deliberately absent: identifiers, types, ports, parameters, macros as names.",
+    "Those come from the parser (see editor.semanticTokenColorCustomizations).",
+    "",
+    "Keep the keyword lists sorted; a keyword missing here simply stays plain for",
+    "a moment and is coloured by the semantic layer, so a gap is cosmetic.",
+    "See memory/syntax_highlighting_architecture.md."
+  ],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#compiler-directives" },
+    { "include": "#numbers" },
+    { "include": "#keywords" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.systemverilog",
+          "comment": "Annotations (@sync / @clock / @portgroup / ...) stay INSIDE the comment colour here. The parser gives them their own colour; this layer must not try to.",
+          "begin": "//",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.comment.systemverilog" }
+          },
+          "end": "$\\n?"
+        },
+        {
+          "name": "comment.block.systemverilog",
+          "begin": "/\\*",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.comment.begin.systemverilog" }
+          },
+          "end": "\\*/",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.comment.end.systemverilog" }
+          }
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.systemverilog",
+          "begin": "\"",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.string.begin.systemverilog" }
+          },
+          "end": "\"",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.systemverilog" }
+          },
+          "patterns": [
+            {
+              "name": "constant.character.escape.systemverilog",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "compiler-directives": {
+      "patterns": [
+        {
+          "comment": "`include \"file\" - the directive and its file name. The file name is a string, so it keeps the string colour.",
+          "name": "meta.preprocessor.include.systemverilog",
+          "match": "^\\s*(`include)\\s*(\"[^\"]*\")",
+          "captures": {
+            "1": { "name": "keyword.control.directive.include.systemverilog" },
+            "2": { "name": "string.quoted.double.systemverilog" }
+          }
+        },
+        {
+          "comment": "`define NAME - the directive only. NAME is a macro name, which the parser colours.",
+          "name": "meta.preprocessor.define.systemverilog",
+          "match": "(?<![A-Za-z0-9_$])(`define)(\\s+)([A-Za-z_][A-Za-z0-9_$]*)",
+          "captures": {
+            "1": { "name": "keyword.control.directive.define.systemverilog" },
+            "3": { "name": "entity.name.function.preprocessor.systemverilog" }
+          }
+        },
+        {
+          "comment": "Every other directive (`ifdef / `timescale / `default_nettype / ...). A macro USE (`FOO) is not matched: it looks identical to a directive, and the parser distinguishes them.",
+          "name": "keyword.control.directive.systemverilog",
+          "match": "(?<![A-Za-z0-9_$])`(ifdef|ifndef|elsif|else|endif|undef|undefineall|timescale|default_nettype|resetall|celldefine|endcelldefine|unconnected_drive|nounconnected_drive|line|begin_keywords|end_keywords|pragma|protect|endprotect|delay_mode_distributed|delay_mode_path|delay_mode_unit|delay_mode_zero)\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "comment": "Sized / based literals: 8'hFF, 4'b10x0, 32'd1_000, 12'sd5.",
+          "name": "constant.numeric.sized.systemverilog",
+          "match": "\\b[0-9][0-9_]*\\s*'\\s*[sS]?[bBoOdDhH]\\s*[0-9a-fA-FxXzZ?_]+"
+        },
+        {
+          "comment": "Unsized based literals: 'hFF, 'b0.",
+          "name": "constant.numeric.unsized.systemverilog",
+          "match": "'\\s*[sS]?[bBoOdDhH]\\s*[0-9a-fA-FxXzZ?_]+"
+        },
+        {
+          "name": "constant.numeric.integer.systemverilog",
+          "match": "\\b[0-9][0-9_]*(\\.[0-9][0-9_]*)?([eE][-+]?[0-9]+)?\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "comment": "Design units and their parts.",
+          "name": "keyword.other.design-unit.systemverilog",
+          "match": "\\b(module|endmodule|macromodule|interface|endinterface|program|endprogram|package|endpackage|class|endclass|checker|endchecker|primitive|endprimitive|config|endconfig|function|endfunction|task|endtask|generate|endgenerate|genvar|modport|clocking|endclocking|property|endproperty|sequence|endsequence|covergroup|endgroup|specify|endspecify)\\b"
+        },
+        {
+          "comment": "Port / direction / net / variable declarations.",
+          "name": "keyword.other.declaration.systemverilog",
+          "match": "\\b(input|output|inout|ref|wire|tri|tri0|tri1|triand|trior|trireg|wand|wor|uwire|reg|logic|bit|byte|shortint|int|longint|integer|time|real|shortreal|realtime|string|chandle|event|var|signed|unsigned|enum|struct|union|typedef|parameter|localparam|defparam|parameter_port_list|const|static|automatic|virtual|pure|extern|local|protected|rand|randc|randcase|randsequence|let|nettype)\\b"
+        },
+        {
+          "comment": "Procedural / statement keywords.",
+          "name": "keyword.control.statement.systemverilog",
+          "match": "\\b(always|always_comb|always_ff|always_latch|initial|final|begin|end|if|else|case|casez|casex|endcase|default|for|foreach|while|do|repeat|forever|break|continue|return|fork|join|join_any|join_none|wait|disable|force|release|assign|deassign|unique|unique0|priority|inside|with|matches|dist|iff|posedge|negedge|edge|or|and|not|nand|nor|xor|xnor|buf|bufif0|bufif1|notif0|notif1|pulldown|pullup|nmos|pmos|cmos|rnmos|rpmos|rcmos|tran|tranif0|tranif1|rtran|rtranif0|rtranif1)\\b"
+        },
+        {
+          "comment": "Assertions and coverage.",
+          "name": "keyword.other.assertion.systemverilog",
+          "match": "\\b(assert|assume|cover|restrict|expect|coverpoint|cross|bins|binsof|ignore_bins|illegal_bins|wildcard|throughout|within|intersect|first_match|until|until_with|s_until|s_until_with|implies|not|strong|weak|nexttime|s_nexttime|always|s_always|eventually|s_eventually)\\b"
+        },
+        {
+          "comment": "Verilog-AMS / analog and the remaining reserved words that do appear in digital sources.",
+          "name": "keyword.other.systemverilog",
+          "match": "\\b(this|super|new|null|void|type|typeof|extends|implements|import|export|context|timeunit|timeprecision|bind|alias|wait_order|std|process|mailbox|semaphore|program_local|endchecker)\\b"
+        },
+        {
+          "comment": "System tasks and functions ($display, $clog2, $signed, ...).",
+          "name": "support.function.system.systemverilog",
+          "match": "\\$[A-Za-z_][A-Za-z0-9_$]*"
+        }
+      ]
+    }
+  }
+}

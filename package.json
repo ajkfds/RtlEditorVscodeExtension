@@ -662,7 +662,8 @@
         "extensions": [
           ".sv",
           ".svh"
-        ]
+        ],
+        "configuration": "./language-configuration.json"
       },
       {
         "id": "verilog",
@@ -673,7 +674,20 @@
         "extensions": [
           ".v",
           ".vh"
-        ]
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "systemverilog",
+        "scopeName": "source.systemverilog.lightweight",
+        "path": "./syntaxes/systemverilog.tmLanguage.json"
+      },
+      {
+        "language": "verilog",
+        "scopeName": "source.verilog.lightweight",
+        "path": "./syntaxes/verilog.tmLanguage.json"
       }
     ],
     "configurationDefaults": {

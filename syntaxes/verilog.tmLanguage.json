@@ -1,0 +1,129 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Verilog (lightweight)",
+  "scopeName": "source.verilog.lightweight",
+  "comment": [
+    "LIGHTWEIGHT, keyword-and-comment only - the FIRST layer of the stack.",
+    "See syntaxes/systemverilog.tmLanguage.json for the reasoning; this file is",
+    "the IEEE 1364 subset of the same idea - it has no SystemVerilog-only",
+    "keywords, because Verilog has none.",
+    "",
+    "It exists separately rather than reusing the SystemVerilog scope so that a",
+    ".v file does not get SystemVerilog words coloured as keywords: in a",
+    "Verilog-2001 source such a word is not a keyword at all, and colouring it",
+    "like one would claim something the parser does not agree with."
+  ],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#compiler-directives" },
+    { "include": "#numbers" },
+    { "include": "#keywords" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.verilog",
+          "begin": "//",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.comment.verilog" }
+          },
+          "end": "$\\n?"
+        },
+        {
+          "name": "comment.block.verilog",
+          "begin": "/\\*",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.comment.begin.verilog" }
+          },
+          "end": "\\*/",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.comment.end.verilog" }
+          }
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.verilog",
+          "begin": "\"",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.string.begin.verilog" }
+          },
+          "end": "\"",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.verilog" }
+          },
+          "patterns": [
+            {
+              "name": "constant.character.escape.verilog",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "compiler-directives": {
+      "patterns": [
+        {
+          "name": "meta.preprocessor.include.verilog",
+          "match": "^\\s*(`include)\\s*(\"[^\"]*\")",
+          "captures": {
+            "1": { "name": "keyword.control.directive.include.verilog" },
+            "2": { "name": "string.quoted.double.verilog" }
+          }
+        },
+        {
+          "name": "meta.preprocessor.define.verilog",
+          "match": "(?<![A-Za-z0-9_$])(`define)(\\s+)([A-Za-z_][A-Za-z0-9_$]*)",
+          "captures": {
+            "1": { "name": "keyword.control.directive.define.verilog" },
+            "3": { "name": "entity.name.function.preprocessor.verilog" }
+          }
+        },
+        {
+          "name": "keyword.control.directive.verilog",
+          "match": "(?<![A-Za-z0-9_$])`(ifdef|ifndef|elsif|else|endif|undef|timescale|default_nettype|resetall|celldefine|endcelldefine|unconnected_drive|nounconnected_drive|line|begin_keywords|end_keywords)\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.sized.verilog",
+          "match": "\\b[0-9][0-9_]*\\s*'\\s*[sS]?[bBoOdDhH]\\s*[0-9a-fA-FxXzZ?_]+"
+        },
+        {
+          "name": "constant.numeric.unsized.verilog",
+          "match": "'\\s*[sS]?[bBoOdDhH]\\s*[0-9a-fA-FxXzZ?_]+"
+        },
+        {
+          "name": "constant.numeric.integer.verilog",
+          "match": "\\b[0-9][0-9_]*(\\.[0-9][0-9_]*)?([eE][-+]?[0-9]+)?\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.other.design-unit.verilog",
+          "match": "\\b(module|endmodule|macromodule|primitive|endprimitive|function|endfunction|task|endtask|generate|endgenerate|genvar|specify|endspecify)\\b"
+        },
+        {
+          "name": "keyword.other.declaration.verilog",
+          "match": "\\b(input|output|inout|wire|tri|tri0|tri1|triand|trior|trireg|wand|wor|supply0|supply1|reg|integer|time|real|realtime|event|signed|parameter|defparam)\\b"
+        },
+        {
+          "name": "keyword.control.statement.verilog",
+          "match": "\\b(always|initial|begin|end|if|else|case|casez|casex|endcase|default|for|while|repeat|forever|fork|join|wait|disable|force|release|assign|deassign|posedge|negedge|or|and|not|nand|nor|xor|xnor|buf|bufif0|bufif1|notif0|notif1|pulldown|pullup|nmos|pmos|cmos|rnmos|rpmos|rcmos|tran|tranif0|tranif1|rtran|rtranif0|rtranif1)\\b"
+        },
+        {
+          "name": "support.function.system.verilog",
+          "match": "\\$[A-Za-z_][A-Za-z0-9_$]*"
+        }
+      ]
+    }
+  }
+}
