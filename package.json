@@ -698,6 +698,37 @@
     ],
     "configurationDefaults": {
       "editor.semanticHighlighting.enabled": true,
+      "editor.tokenColorCustomizations": {
+        "textMateRules": [
+          {
+            "comment": "The TextMate layer's colours, matched to the parser's palette (VerilogColorPalette). Without this the grammar's scopes were painted by the user's THEME, which does not agree with the parser: the same word was one colour while the server answered and a different one afterwards, and the grey \"inactive\" block was covered by the grammar's keyword/comment colour so it never showed. These rules make the first paint use the SAME colours, so the hand-over is invisible. See memory/state.md \"TextMate は parser のパレットに合わせる\".",
+            "scope": ["keyword", "keyword.control", "keyword.other", "storage.type", "storage.modifier"],
+            "settings": { "foreground": "#569CD6" }
+          },
+          {
+            "scope": ["comment", "comment.line", "comment.block", "punctuation.definition.comment"],
+            "settings": { "foreground": "#6A9955" }
+          },
+          {
+            "scope": ["string", "string.quoted", "constant.character.escape"],
+            "settings": { "foreground": "#CE9178" }
+          },
+          {
+            "scope": ["constant.numeric"],
+            "settings": { "foreground": "#CE9178" }
+          },
+          {
+            "comment": "System tasks / functions ($display, $clog2). The parser paints a macro name as Parameter (#FF5EC2), so a $task follows the same family rather than the theme's function colour.",
+            "scope": ["support.function.system", "support.function.system.systemverilog", "support.function.system.verilog"],
+            "settings": { "foreground": "#FF5EC2" }
+          },
+          {
+            "comment": "Preprocessor directives (`include / `define / `ifdef).",
+            "scope": ["keyword.control.directive", "meta.preprocessor", "entity.name.function.preprocessor"],
+            "settings": { "foreground": "#569CD6" }
+          }
+        ]
+      },
       "editor.semanticTokenColorCustomizations": {
         "rules": {
           "keyword": "#569CD6",

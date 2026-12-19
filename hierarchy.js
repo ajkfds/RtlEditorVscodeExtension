@@ -313,10 +313,27 @@ class HierarchyProvider {
         this.revealedLogOnce = false;
         this._onDidChangeTreeData = new vscode.EventEmitter();
         this.onDidChangeTreeData = this._onDidChangeTreeData.event;
-        // Nodes the user has expanded, so refreshTree() can invalidate them:
-        // firing the root alone leaves every expanded node on its cached
-        // children (see refreshTree).
+        // ---- per-item view state ------------------------------------------
+        //
+        // Everything here is keyed by `nodeKey(element)` - the node's own
+        // coordinates (kind + owning file + instance path), which survive a
+        // redraw. That is what makes "switch to another item and come back" put
+        // the view back where it was.
+        //
+        // The server says what an item IS; this says what the USER did with it.
+        // Keeping it client-side is right: it is view state, and the server has
+        // no way to know which caret position the user left in a tab.
+        //
+        // `expandedNodes` holds the ITEMS (so refreshTree can fire them) and
+        // `expandedKeys` the matching keys (so getTreeItem can restore the
+        // collapsible state). Two collections because the two questions need
+        // different things: firing wants the object, restoring wants the key.
         this.expandedNodes = new Set();
+        this.expandedKeys = new Set();
+        // Caret / selection per item: { anchor, active } in LSP positions.
+        // `active` is the caret; keeping the anchor too preserves a selection
+        // range, not just a point.
+        this.caretByKey = new Map();
         this.lastError = null;
         // set by refresh(): the next top-level fetch asks the server to
         // re-scan the workspace roots from disk (picking up files created or
@@ -374,6 +391,50 @@ class HierarchyProvider {
         for (const node of this.expandedNodes) {
             this._onDidChangeTreeData.fire(node);
         }
+    }
+
+    /**
+     * Remembers the caret / selection the user left in an item, or forgets it
+     * when the editor is not showing that item any more.
+     *
+     * @param {any} element the hierarchy item the editor is showing
+     * @param {{anchor: any, active: any}|null} selection LSP positions, or null
+     *   to forget the entry
+     */
+    rememberCaret(element, selection) {
+        if (!element) return;
+        const key = nodeKey(element);
+        if (!selection) {
+            this.caretByKey.delete(key);
+            return;
+        }
+        this.caretByKey.set(key, {
+            // Plain { line, character } pairs: a vscode.Position cannot be
+            // compared with the server's positions, and this map outlives the
+            // editor that produced them.
+            anchor: { line: selection.anchor.line, character: selection.anchor.character },
+            active: { line: selection.active.line, character: selection.active.character },
+        });
+    }
+
+    /**
+     * The caret / selection remembered for an item, or null.
+     *
+     * @param {any} element the hierarchy item about to be opened
+     * @returns {{anchor: {line: number, character: number},
+     *            active: {line: number, character: number}}|null}
+     */
+    caretOf(element) {
+        if (!element) return null;
+        return this.caretByKey.get(nodeKey(element)) || null;
+    }
+
+    /**
+     * Remembers which item the editor is currently showing, so a caret move can
+     * be filed under it.
+     */
+    setActiveItem(element) {
+        this.activeItem = element || null;
     }
 
     /**
@@ -438,9 +499,17 @@ class HierarchyProvider {
      * express as a ThemeIcon id.
      */
     getTreeItem(element) {
-        const collapsible = element.collapsible === 'collapsed'
-            ? vscode.TreeItemCollapsibleState.Collapsed
-            : vscode.TreeItemCollapsibleState.None;
+        // The server says whether the node HAS children ("collapsed" or "none").
+        // What the user did with that (expanded or not) is per-item view state
+        // and is remembered here, so switching away from an item and back does
+        // not silently collapse everything the user had opened.
+        const canExpand = element.collapsible === 'collapsed';
+        const expanded = canExpand && this.expandedKeys.has(nodeKey(element));
+        const collapsible = !canExpand
+            ? vscode.TreeItemCollapsibleState.None
+            : expanded
+                ? vscode.TreeItemCollapsibleState.Expanded
+                : vscode.TreeItemCollapsibleState.Collapsed;
         const item = new vscode.TreeItem(element.label, collapsible);
 
         if (element.contextValue) item.contextValue = element.contextValue;
@@ -796,7 +865,18 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
                 + ' -> uri=' + node.uri
                 + ' line=' + node.startLine + ' char=' + node.startCharacter
                 + ' (fsPath=' + node.fsPath + ')');
-            await openAt(node.uri, node.startLine, node.startCharacter, provider.log);
+
+            // The caret / selection this item was left at wins over the node's
+            // own declaration position. Without this, coming back to an item
+            // always jumped to the `module` line and the user lost their place -
+            // the reported "switch items and the position is gone".
+            const saved = provider.caretOf(node);
+            const line = saved ? saved.active.line : node.startLine;
+            const character = saved ? saved.active.character : node.startCharacter;
+
+            provider.setActiveItem(node);
+            await openAt(node.uri, line, character, provider.log,
+                saved ? { anchor: saved.anchor, active: saved.active } : null);
             await provider.reparseAndRefresh(node.uri, node.instancePathSegments, node.parentUri);
         } catch (err) {
             provider.log('selection reveal/reparse ERROR: ' + (err && err.message));
@@ -822,17 +902,57 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
     // actually opens, which is what the user did; a collapse is not a click on
     // the declaration, so it is not handled here.
     context.subscriptions.push(view.onDidExpandElement(async (e) => {
-        // Remember it so a server-driven redraw re-asks THIS node: firing the
-        // root alone leaves every expanded node on its cached children (see
-        // refreshTree).
-        if (e && e.element) provider.expandedNodes.add(e.element);
+        // Remember it TWICE, for two different questions:
+        //  - the item, so a server-driven redraw re-asks THIS node (firing the
+        //    root alone leaves every expanded node on its cached children);
+        //  - the KEY, so getTreeItem can hand back the Expanded state when the
+        //    node is re-created. Without the key an item came back collapsed
+        //    every time the tree was redrawn.
+        if (e && e.element) {
+            provider.expandedNodes.add(e.element);
+            provider.expandedKeys.add(nodeKey(e.element));
+        }
         await revealAndReparse(e.element);
     }));
-    // ... and forget a collapsed one, so the set does not grow forever and a
+    // ... and forget a collapsed one, so the sets do not grow forever and a
     // redraw does not re-request nodes nobody is looking at.
     context.subscriptions.push(view.onDidCollapseElement((e) => {
-        if (e && e.element) provider.expandedNodes.delete(e.element);
+        if (e && e.element) {
+            provider.expandedNodes.delete(e.element);
+            provider.expandedKeys.delete(nodeKey(e.element));
+        }
     }));
+    // Remember where the user leaves the caret in the item they are looking at,
+    // so switching to another item and back restores it.
+    //
+    // Filed under `provider.activeItem`, which is set by the click that opened
+    // the file: the caret is per ITEM (two hierarchy nodes can open the same
+    // file, and each keeps its own place), so the editor alone cannot say which
+    // item a caret belongs to.
+    context.subscriptions.push(
+        vscode.window.onDidChangeTextEditorSelection((e) => {
+            const item = provider.activeItem;
+            if (!item || !item.uri) return;
+            // Only the editor showing THIS item's file, otherwise a caret move in
+            // an unrelated tab would overwrite the remembered position.
+            if (!e.textEditor || e.textEditor.document.uri.toString() !== item.uri) return;
+            const sel = e.selections && e.selections[0];
+            if (!sel) return;
+            provider.rememberCaret(item, {
+                anchor: { line: sel.anchor.line, character: sel.anchor.character },
+                active: { line: sel.active.line, character: sel.active.character },
+            });
+        })
+    );
+
+    // An item that leaves the tree takes its remembered caret with it, so the
+    // map does not grow for the life of the window.
+    provider.pruneCaretState = (liveKeys) => {
+        for (const key of provider.caretByKey.keys()) {
+            if (!liveKeys.has(key)) provider.caretByKey.delete(key);
+        }
+    };
+
     // The view title shows "No ... files" (viewsWelcome) only when the provider
     // returns nothing; keep the message visible by revealing the view itself.
     try { view.badge = undefined; } catch (e) { /* ignore */ }
@@ -1271,18 +1391,37 @@ async function closeOtherEditors(keepUri, log) {
  * Opens the given file and reveals the given 0-based line/character.
  * Falls back gracefully when the position is unknown.
  */
-async function openAt(uriString, line, character, log) {
+async function openAt(uriString, line, character, log, savedSelection) {
     const uri = vscode.Uri.parse(uriString);
     try {
         const doc = await vscode.workspace.openTextDocument(uri);
-        // Minimal file-open mode: one file at a time. Done AFTER the new
-        // document is open (so a failure to read it leaves the old tabs alone)
-        // and BEFORE it is shown (so the tab strip does not flash both).
+        // Minimal file-open mode: one file at a time.
+        //
+        // The NEW editor is shown FIRST, then the others are closed. Closing
+        // first made VS Code fall back to some other tab for a frame - the
+        // reported flicker: the old file disappeared, a different one flashed up,
+        // and only then did the new file appear. Showing first means the new
+        // editor is already the active one when the sweep runs, so nothing else
+        // is ever painted in between.
+        //
+        // The read still happens before anything is closed, so a document that
+        // fails to open leaves the old tabs alone.
+        const editor = await vscode.window.showTextDocument(doc, { preview: false });
         if (minimalOpenProbe()) {
             await closeOtherEditors(doc.uri.toString(), log);
         }
-        const editor = await vscode.window.showTextDocument(doc, { preview: false });
-        if (typeof line === 'number' && line >= 0) {
+        if (savedSelection) {
+            // Restore the SELECTION the user left, not just a caret point: a
+            // range they had marked is part of where they were.
+            const anchor = new vscode.Position(
+                savedSelection.anchor.line, savedSelection.anchor.character);
+            const active = new vscode.Position(
+                savedSelection.active.line, savedSelection.active.character);
+            editor.selection = new vscode.Selection(anchor, active);
+            editor.revealRange(
+                new vscode.Range(active, active),
+                vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+        } else if (typeof line === 'number' && line >= 0) {
             const pos = new vscode.Position(line, typeof character === 'number' ? character : 0);
             const range = new vscode.Range(pos, pos);
             editor.selection = new vscode.Selection(pos, pos);
