@@ -117,9 +117,9 @@ function buildRendererScript(options) {
   // between renders (no value assignment while it has the focus) because writing
   // back the round-tripped text would move the caret to the end on every key.
   //
-  // `multiLine` is the only difference between the two shapes; `readOnly` keeps
+  // multiLine is the only difference between the two shapes; readOnly keeps
   // the text selectable (a resolved path must be copyable), which is why it is
-  // not `disabled`.
+  // not disabled.
   function renderInput(node) {
     const row = document.createElement('div');
     row.className = 'input-row';
@@ -253,12 +253,13 @@ function buildRendererScript(options) {
 
   // Tell the host the page is up and can receive a tree.
   //
-  // The Messages pane is created with `tree: null` (it has nothing to draw until
-  // the server answers), so it waits for this before its first request. Without
-  // it the pane sat on "waiting" forever: `messageView.js` listens for
-  // { type: 'ready' } and NOTHING sent it. A form opened by a command already
-  // carries its tree, so the extra message is ignored there (the handler checks
-  // the type).
+  // The Messages pane starts on a placeholder tree (see messageView.js) and
+  // replaces it when the server answers, so it needs no handshake to paint.
+  // This announcement is what tells the host the page's script is running and
+  // can receive a { type: 'render' } message: webview.postMessage does NOT
+  // queue, so a tree posted before this point is discarded. A form opened by a
+  // command already carries its tree, so the extra message is ignored there
+  // (the handler checks the type).
   vscode.postMessage({ type: 'ready' });
 `;
 }
