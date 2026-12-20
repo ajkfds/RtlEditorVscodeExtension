@@ -78,39 +78,39 @@ class MessageViewProvider {
 
     /** Called by VS Code when the view is created (and again on restore). */
     resolveWebviewView(webviewView) {
+        // Logged FIRST: "the pane is blank" is otherwise ambiguous between
+        // "VS Code never created the view" and "the view ran and failed", and
+        // those have completely different causes.
+        this.log('messages: resolveWebviewView called');
         this.view = webviewView;
         webviewView.webview.options = {
             enableScripts: true,
             localResourceRoots: [this.extensionUri],
         };
 
-        // The listener must be attached BEFORE the page is loaded.
-        //
-        // The page announces { type: 'ready' } as its very last statement, and
-        // that announcement is what triggers the first `rtl/ui/open` (this pane
-        // is created with `tree: null`, so it has nothing to draw until the
-        // server answers). Setting `html` first meant the webview could load and
-        // post `ready` before this listener existed - VS Code drops a message
-        // that no listener is registered for - and the pane then sat on
-        // "waiting" forever with an empty body. That is exactly the symptom the
-        // sender was added to fix, so adding the sender alone was not enough:
-        // the ORDER is what makes it reachable.
         // A new page: anything the old one had not painted is gone with it.
         this.pageReady = false;
         this.pendingTree = null;
 
+        // The listener is attached BEFORE the page is loaded. The page
+        // announces { type: 'ready' } as its last statement; a message posted
+        // while no listener exists is dropped by VS Code, so the order matters.
         webviewView.webview.onDidReceiveMessage((message) => {
             if (!message) return;
             if (message.type === 'ready') {
                 this.pageReady = true;
-                // Flush a tree that was built before the page could receive it
-                // (the normal case: refresh() runs while the page is loading),
-                // then refresh anyway so the pane shows current data.
+                this.log('messages: page ready');
+                // Deliver whatever could not be delivered while the page was
+                // loading. This is the normal path for the FIRST paint: the
+                // request is in flight while the page loads, so its answer is
+                // buffered and arrives here.
                 if (this.pendingTree) {
                     const pending = this.pendingTree;
                     this.pendingTree = null;
                     this.post(pending.tree, pending.tones);
+                    return;
                 }
+                // Nothing buffered: this is a restored page, so ask.
                 this.refresh();
                 return;
             }
@@ -119,22 +119,71 @@ class MessageViewProvider {
             }
         });
 
+        // ---- the page ----------------------------------------------------
+        //
+        // Built and assigned SYNCHRONOUSLY, exactly as VS Code expects from
+        // `resolveWebviewView`. The rows arrive afterwards (see requestFirstPaint
+        // below).
+        //
+        // <b>Why the tree is not embedded here.</b> Doing that would mean
+        // awaiting `rtl/ui/open` before assigning `html`, which leaves the pane
+        // with no document at all while the server answers - and if the request
+        // never answers, the view stays empty forever with nothing to show.
+        // Assigning the page first means the pane is always a real, rendered
+        // document, and "waiting for data" is a state it can display.
         webviewView.webview.html = uiRenderer.buildDocument({
             nonce: createNonce(),
-            tree: null,
+            tree: buildWaitingTree(),
             // Messages are one line each (the server marks them `noWrap`), so
             // the pane scrolls sideways instead of wrapping. The scrollbar must
             // live on this one element: letting each row overflow would give
             // every message its own scrollbar.
             extraCss: MESSAGE_VIEW_CSS,
         });
+        this.log('messages: page assigned');
 
         // Follow the focused document when the "current file" scope is active.
         webviewView.onDidChangeVisibility(() => {
             if (webviewView.visible) this.refresh();
         });
 
-        this.refresh();
+        this.requestFirstPaint();
+    }
+
+    /**
+     * Asks the server for the first tree, without blocking the page.
+     *
+     * <p>
+     * Split out so the page can be assigned synchronously (see
+     * <see cref="resolveWebviewView"/>). The answer is handed to
+     * <see cref="post"/>, which delivers it now or holds it until the page
+     * announces `ready` - so neither ordering of "page loaded" and "server
+     * answered" can lose it.
+     * </p>
+     */
+    async requestFirstPaint() {
+        let opened;
+        try {
+            opened = await this.openSession();
+        } catch (e) {
+            this.log('messages: first rtl/ui/open failed: ' + (e && e.stack ? e.stack : e));
+            this.post(buildErrorTree(e));
+            return;
+        }
+
+        if (!opened || !opened.tree) {
+            // The server answered but with no tree (e.g. an unknown form kind).
+            // Saying so beats an empty pane the user cannot explain.
+            this.post(buildErrorTree(null, opened && opened.message));
+            return;
+        }
+
+        // The previous session is superseded by this one.
+        if (this.panelId && opened.panelId && this.panelId !== opened.panelId) {
+            this.closeSession(this.panelId);
+        }
+        this.panelId = opened.panelId || null;
+        this.post(opened.tree, opened.tones);
     }
 
     /**
@@ -166,34 +215,51 @@ class MessageViewProvider {
     }
 
     /**
+     * Opens a Messages session on the server and returns its tree.
+     *
+     * <p>
+     * Shared by the first paint (<see cref="requestFirstPaint"/>) and by every
+     * later rebuild (<see cref="refresh"/>). Keeping it in one place is what
+     * makes "the first paint" and "a refresh" ask the same question, and it is
+     * why both are logged the same way.
+     * </p>
+     *
+     * @returns {Promise<any>} the <c>rtl/ui/open</c> result
+     */
+    async openSession() {
+        this.log('messages: open scope=' + this.scope +
+            ' uri=' + (this.activeUri || '(none)'));
+        const client = await this.ensureClient();
+        const opened = await client.request('rtl/ui/open', {
+            kind: 'messages',
+            scope: this.scope,
+            textDocument: this.activeUri ? { uri: this.activeUri } : undefined,
+        });
+        this.log('messages: open returned tree=' + (opened && opened.tree ? 'yes' : 'no') +
+            ' panelId=' + (opened && opened.panelId));
+        return opened;
+    }
+
+    /**
      * Rebuilds the tree on the server and paints it. Diagnostics are not sent by
      * the extension any more: the server owns them, so the pane and the editor
      * marks can never disagree.
      */
     async refresh() {
-        if (!this.view || !this.ensureClient) return;
+        if (!this.view || !this.ensureClient) {
+            this.log('messages: refresh skipped (view=' + !!this.view +
+                ' client=' + !!this.ensureClient + ')');
+            return;
+        }
 
         const generation = ++this.refreshGeneration;
-        // Logged on every rebuild: "the pane is empty" is otherwise
-        // indistinguishable from "the pane never asked", and the two have
-        // different causes (a request that failed vs. one that was never sent).
-        this.log('messages: refresh scope=' + this.scope +
-            ' uri=' + (this.activeUri || '(none)') +
-            ' pageReady=' + this.pageReady);
         let opened;
         try {
-            const client = await this.ensureClient();
-            opened = await client.request('rtl/ui/open', {
-                kind: 'messages',
-                scope: this.scope,
-                textDocument: this.activeUri ? { uri: this.activeUri } : undefined,
-            });
+            opened = await this.openSession();
         } catch (e) {
             this.log('rtl/ui/open (messages) ERROR: ' + (e && e.stack ? e.stack : e));
             return;
         }
-        this.log('messages: open returned tree=' + (opened && opened.tree ? 'yes' : 'no') +
-            ' panelId=' + (opened && opened.panelId));
 
         // A newer refresh started while this one was in flight.
         if (generation !== this.refreshGeneration) {
@@ -311,6 +377,52 @@ class MessageViewProvider {
             .then(client => client.send('rtl/ui/close', { panelId }))
             .catch(() => { /* ignore */ });
     }
+}
+
+/**
+ * The tree the page is born with: "waiting for the server".
+ *
+ * <p>
+ * The page must be assigned synchronously (VS Code expects a document from
+ * `resolveWebviewView`), but the rows come from the server. Rather than leave
+ * the body blank - which is indistinguishable from a broken pane - the first
+ * paint says what it is waiting for. It is replaced by the server's tree as soon
+ * as that arrives.
+ * </p>
+ *
+ * <p>
+ * The node shape is the renderer's own vocabulary (a stack of text), so this
+ * needs no host-side rendering code: it is the same thing the server would send
+ * for an empty list.
+ * </p>
+ */
+function buildWaitingTree() {
+    return {
+        type: 'stack',
+        gap: 4,
+        children: [
+            { type: 'text', text: 'Collecting messages...', kind: 'muted' },
+        ],
+    };
+}
+
+/**
+ * A tree that reports why there is nothing to show.
+ *
+ * @param {any} error the failure, or null when the server answered without a tree
+ * @param {string} [message] the server's own explanation
+ */
+function buildErrorTree(error, message) {
+    const detail = message
+        || (error && error.message ? error.message : 'the server did not answer');
+    return {
+        type: 'stack',
+        gap: 4,
+        children: [
+            { type: 'text', text: 'Messages are unavailable', kind: 'error' },
+            { type: 'text', text: String(detail), kind: 'muted' },
+        ],
+    };
 }
 
 /**
