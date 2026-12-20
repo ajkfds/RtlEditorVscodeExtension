@@ -62,6 +62,18 @@ class MessageViewProvider {
         // Guards against overlapping refreshes: the server rebuilds the whole
         // list, so only the newest answer may paint.
         this.refreshGeneration = 0;
+        // True once the page has announced { type: 'ready' }, i.e. once its
+        // script is running and can receive a tree.
+        //
+        // <b>Why this is tracked.</b> `webview.postMessage` does NOT queue: a
+        // message posted before the page's script is up resolves to false and is
+        // DROPPED. `resolveWebviewView` sets `html` and then calls refresh()
+        // straight away, so the first answer raced the page load and was lost -
+        // the pane then stayed blank forever, because nothing ever asked again.
+        // A tree that could not be delivered is kept in `pendingTree` and sent
+        // when the page says it is ready.
+        this.pageReady = false;
+        this.pendingTree = null;
     }
 
     /** Called by VS Code when the view is created (and again on restore). */
@@ -71,6 +83,41 @@ class MessageViewProvider {
             enableScripts: true,
             localResourceRoots: [this.extensionUri],
         };
+
+        // The listener must be attached BEFORE the page is loaded.
+        //
+        // The page announces { type: 'ready' } as its very last statement, and
+        // that announcement is what triggers the first `rtl/ui/open` (this pane
+        // is created with `tree: null`, so it has nothing to draw until the
+        // server answers). Setting `html` first meant the webview could load and
+        // post `ready` before this listener existed - VS Code drops a message
+        // that no listener is registered for - and the pane then sat on
+        // "waiting" forever with an empty body. That is exactly the symptom the
+        // sender was added to fix, so adding the sender alone was not enough:
+        // the ORDER is what makes it reachable.
+        // A new page: anything the old one had not painted is gone with it.
+        this.pageReady = false;
+        this.pendingTree = null;
+
+        webviewView.webview.onDidReceiveMessage((message) => {
+            if (!message) return;
+            if (message.type === 'ready') {
+                this.pageReady = true;
+                // Flush a tree that was built before the page could receive it
+                // (the normal case: refresh() runs while the page is loading),
+                // then refresh anyway so the pane shows current data.
+                if (this.pendingTree) {
+                    const pending = this.pendingTree;
+                    this.pendingTree = null;
+                    this.post(pending.tree, pending.tones);
+                }
+                this.refresh();
+                return;
+            }
+            if (message.type === 'uiEvent') {
+                this.forwardEvent(message);
+            }
+        });
 
         webviewView.webview.html = uiRenderer.buildDocument({
             nonce: createNonce(),
@@ -82,17 +129,6 @@ class MessageViewProvider {
             extraCss: MESSAGE_VIEW_CSS,
         });
 
-        webviewView.webview.onDidReceiveMessage((message) => {
-            if (!message) return;
-            if (message.type === 'ready') {
-                this.refresh();
-                return;
-            }
-            if (message.type === 'uiEvent') {
-                this.forwardEvent(message);
-            }
-        });
-
         // Follow the focused document when the "current file" scope is active.
         webviewView.onDidChangeVisibility(() => {
             if (webviewView.visible) this.refresh();
@@ -101,9 +137,25 @@ class MessageViewProvider {
         this.refresh();
     }
 
-    /** Sets the file the "current file" scope lists. */
+    /**
+     * Sets the file the "current file" scope lists.
+     *
+     * <p>
+     * Only real files are accepted. VS Code also makes documents active for
+     * things that are not the file itself - most visibly the <c>git:</c>
+     * document behind a diff view (<c>git:/d%3A/.../x.sv.git?{...}</c>). Those
+     * URIs are not the identity the server parses under (a <c>file://</c> URI),
+     * so asking with one lists nothing. Keeping the last real file is both
+     * simpler and more useful than trying to translate a host-specific URI
+     * scheme into a path.
+     * </p>
+     */
     setActiveUri(uriString) {
-        this.activeUri = uriString || null;
+        const uri = uriString || null;
+        // A non-file scheme (git:, output:, vscode-remote-diff:, ...) is a view
+        // of a file, not the file: it can never match a parsed document id.
+        if (uri && !uri.startsWith('file:')) return;
+        this.activeUri = uri;
         if (this.scope === 'active') this.refresh();
     }
 
@@ -122,6 +174,12 @@ class MessageViewProvider {
         if (!this.view || !this.ensureClient) return;
 
         const generation = ++this.refreshGeneration;
+        // Logged on every rebuild: "the pane is empty" is otherwise
+        // indistinguishable from "the pane never asked", and the two have
+        // different causes (a request that failed vs. one that was never sent).
+        this.log('messages: refresh scope=' + this.scope +
+            ' uri=' + (this.activeUri || '(none)') +
+            ' pageReady=' + this.pageReady);
         let opened;
         try {
             const client = await this.ensureClient();
@@ -134,6 +192,8 @@ class MessageViewProvider {
             this.log('rtl/ui/open (messages) ERROR: ' + (e && e.stack ? e.stack : e));
             return;
         }
+        this.log('messages: open returned tree=' + (opened && opened.tree ? 'yes' : 'no') +
+            ' panelId=' + (opened && opened.panelId));
 
         // A newer refresh started while this one was in flight.
         if (generation !== this.refreshGeneration) {
@@ -151,13 +211,47 @@ class MessageViewProvider {
         }
         this.panelId = (opened && opened.panelId) || null;
 
-        if (opened && opened.tree && this.view) {
+        if (opened && opened.tree) {
             // `tones` rides along: this page was built before any form existed,
             // so the palette arrives with each rebuild (the renderer merges it).
-            this.view.webview.postMessage({
-                type: 'render',
-                tree: opened.tree,
-                tones: opened.tones,
+            this.post(opened.tree, opened.tones);
+        }
+    }
+
+    /**
+     * Sends a tree to the page, or holds it until the page can receive it.
+     *
+     * <p>
+     * `webview.postMessage` is fire-and-forget: it returns false when the
+     * page's script is not running yet, and the message is lost (it is not
+     * queued). Since the pane is rendered as soon as `html` is set, the first
+     * server answer almost always arrives before the page is up. Buffering it
+     * here is what makes the pane paint at all.
+     * </p>
+     *
+     * @param {any} tree the server's UI tree
+     * @param {object|undefined} tones tone name → #RRGGBB
+     */
+    post(tree, tones) {
+        if (!tree) return;
+        if (!this.view || !this.pageReady) {
+            this.pendingTree = { tree, tones };
+            return;
+        }
+
+        // The returned promise says whether the page accepted it. Checking it
+        // as well as `pageReady` covers a page that was recreated underneath us
+        // (VS Code re-runs resolveWebviewView on restore): a rejected delivery
+        // is buffered, so the tree is not lost.
+        const delivered = this.view.webview.postMessage({ type: 'render', tree, tones });
+        if (delivered && typeof delivered.then === 'function') {
+            delivered.then((ok) => {
+                if (ok === false) {
+                    this.pendingTree = { tree, tones };
+                    this.log('messages: page not ready, tree buffered');
+                }
+            }, () => {
+                this.pendingTree = { tree, tones };
             });
         }
     }
@@ -205,12 +299,8 @@ class MessageViewProvider {
             this.scope = nextScope;
         }
 
-        if (result && result.tree && this.view) {
-            this.view.webview.postMessage({
-                type: 'render',
-                tree: result.tree,
-                tones: result.tones,
-            });
+        if (result && result.tree) {
+            this.post(result.tree, result.tones);
         }
     }
 

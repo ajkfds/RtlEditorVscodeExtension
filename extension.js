@@ -900,6 +900,27 @@ function wireClient(client, spawnFailed) {
         if (hierarchyProviderRef) hierarchyProviderRef.refreshTree();
     });
 
+    // The server re-parsed a document, so its COLOUR TABLE changed while the
+    // TEXT did not. An instance click does exactly that: the same text parsed
+    // with a different building block selected.
+    //
+    // VS Code asks for semantic tokens only when the text changes, so without
+    // this the previous selection's colours stayed on screen - measured:
+    // clicking A, B then C left A's table on screen, so A kept its colours and
+    // B / C stayed grey no matter how often they were clicked.
+    //
+    // <b>It must go through the provider's own event.</b> The obvious
+    // `editor.action.refreshSemanticTokens` command does NOT exist in current
+    // VS Code builds - it threw "command ... not found" on every click, as an
+    // unhandled rejection (the try/catch could not see it, because
+    // executeCommand returns a promise). The documented way for a provider to
+    // say "ask me again" is `onDidChangeSemanticTokens`, which is what the
+    // provider registered below exposes.
+    client.onNotification('semanticTokens/refresh', () => {
+        logLine('semantic tokens refresh requested by server');
+        notifySemanticTokensChanged();
+    });
+
     // The live parse log: the server pushes the lines it wrote (see
     // LspHandler.Log.cs). Appending them is the whole job - which line is worth
     // logging, and how it is coloured, is decided on the C# side.
@@ -1254,6 +1275,47 @@ let tokenTypesByIndex = ['keyword', 'comment', 'string', 'number', 'macro',
 // registered with a placeholder legend would keep mis-indexing the tokens.
 let semanticTokensDisposables = [];
 
+// The emitter behind `onDidChangeSemanticTokens`, shared by every language's
+// provider (there is one editor per document, so one event reaches them all).
+//
+// <b>Why this exists.</b> A provider is only asked for tokens when VS Code
+// thinks they may have changed: the text changed, or the provider fired this
+// event. `rtl/reparse` re-parses the SAME text with a different building block
+// selected - the colour table changes while the text does not - so the server
+// pushes `semanticTokens/refresh` and the client fires this. The command
+// `editor.action.refreshSemanticTokens` used to be called here; it does not
+// exist in current VS Code builds ("command not found", thrown as an unhandled
+// rejection), so nothing was ever re-requested and the FIRST click's table
+// stayed on screen: module A kept its colours and B / C stayed grey.
+let semanticTokensChangedEmitter = null;
+
+/** Creates the emitter on first use (it needs the `vscode` module). */
+function getSemanticTokensChangedEmitter() {
+    if (!semanticTokensChangedEmitter) {
+        semanticTokensChangedEmitter = new vscode.EventEmitter();
+    }
+    return semanticTokensChangedEmitter;
+}
+
+/**
+ * Tells VS Code to ask every registered provider again.
+ *
+ * <p>
+ * This is the only supported way for a provider to invalidate its own tokens.
+ * It must be used instead of a command: the command that looks right
+ * (`editor.action.refreshSemanticTokens`) is not registered in current VS Code
+ * builds, and calling it produced an unhandled rejection on every instance
+ * click.
+ * </p>
+ */
+function notifySemanticTokensChanged() {
+    try {
+        getSemanticTokensChangedEmitter().fire();
+    } catch (e) {
+        logLine('semantic tokens change event ERROR: ' + (e && e.message));
+    }
+}
+
 /**
  * Registers the semantic-token providers with the current legend.
  *
@@ -1271,7 +1333,15 @@ function registerSemanticTokensProvider(context) {
         semanticTokensDisposables.push(
             vscode.languages.registerDocumentSemanticTokensProvider(
                 { scheme: 'file', language },
-                { provideDocumentSemanticTokens: (doc) => withClient(() => provideDocumentSemanticTokens(doc)) },
+                {
+                    provideDocumentSemanticTokens: (doc) => withClient(() => provideDocumentSemanticTokens(doc)),
+                    // VS Code asks again when this fires. It is the provider's
+                    // own "my answer changed although the text did not" signal,
+                    // and the only supported way to invalidate the tokens (the
+                    // `editor.action.refreshSemanticTokens` command does not
+                    // exist in current builds - see notifySemanticTokensChanged).
+                    onDidChangeSemanticTokens: getSemanticTokensChangedEmitter().event,
+                },
                 legend
             )
         );

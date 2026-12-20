@@ -460,7 +460,12 @@ class HierarchyProvider {
                     params.instancePathSegments = instancePathSegments;
                     if (parentUri) params.parentUri = parentUri;
                 }
-                await client.request('rtl/reparse', params);
+                const result = await client.request('rtl/reparse', params);
+                // Fold the blocks that are NOT the one just selected, so a file
+                // with several modules opens with only the relevant one expanded.
+                // The server decides which (it is parse knowledge); this only
+                // performs the fold.
+                await applyFoldRanges(uri, result && result.foldRanges, this.log);
             }
         } catch (e) {
             this.log('reparse ERROR: ' + (e && e.stack ? e.stack : e));
@@ -1399,6 +1404,58 @@ async function closeOtherEditors(keepUri, log) {
     if (closePromises.length > 0) {
         await Promise.all(closePromises);
         if (log) log('minimal open: closed ' + closePromises.length + ' editor(s)');
+    }
+}
+
+/**
+ * Folds the block ranges the server said are secondary.
+ *
+ * <p>
+ * The server decides WHICH blocks (it parsed the file as one of them, so it is
+ * the only side that knows); this only performs the fold. A file with several
+ * modules therefore opens with just the relevant one expanded.
+ * </p>
+ *
+ * <p>
+ * The ranges are folded for the editor showing `uriString` only. A plain file
+ * parse sends none, and then nothing is touched - folding is never undone here,
+ * because the user may have folded something deliberately.
+ * </p>
+ *
+ * @param {string} uriString the file the ranges belong to
+ * @param {Array<{startLine: number, endLine: number}>|undefined} ranges
+ * @param {(msg: string) => void} [log]
+ */
+async function applyFoldRanges(uriString, ranges, log) {
+    if (!Array.isArray(ranges) || ranges.length === 0) return;
+
+    const editor = vscode.window.visibleTextEditors.find(
+        (e) => e.document && e.document.uri.toString() === uriString);
+    if (!editor) {
+        // The document is not on screen (minimal-open closed it, or the click
+        // opened another file): nothing to fold, and forcing it open would be
+        // worse than leaving it.
+        if (log) log('fold: no visible editor for ' + uriString);
+        return;
+    }
+
+    try {
+        // A command takes no arguments, so the selection is set first and the
+        // range comes from it. This is the editor's own "Fold" action, so the
+        // result matches what the user gets from the gutter.
+        for (const range of ranges) {
+            const start = new vscode.Position(range.startLine, 0);
+            const end = new vscode.Position(range.endLine, 0);
+            editor.selection = new vscode.Selection(start, end);
+            await vscode.commands.executeCommand('editor.fold');
+        }
+        // Leave the caret at the top of the file rather than on a folded line.
+        editor.selection = new vscode.Selection(
+            new vscode.Position(0, 0), new vscode.Position(0, 0));
+        if (log) log('fold: folded ' + ranges.length + ' block(s) in ' + uriString);
+    } catch (e) {
+        // Folding is cosmetic: a failure must not break the click.
+        if (log) log('fold ERROR: ' + (e && e.message ? e.message : e));
     }
 }
 
