@@ -857,10 +857,23 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
     // Relying on TreeItem.command alone does not work for expandable nodes:
     // VS Code toggles their expansion on click and does NOT run the command.
     //
-    // `revealing` guards against re-entrancy: reparseAndRefresh() ends with
-    // refreshTree(), which can change the selection again and would otherwise
-    // bounce between "open" and "refresh" forever.
-    let revealing = false;
+    // Guards against re-entrancy: reparseAndRefresh() ends with refreshTree(),
+    // which can change the selection again and would otherwise bounce between
+    // "open" and "refresh" forever.
+    //
+    // <b>It is NOT a "one click at a time" lock.</b> One user click reaches this
+    // function TWICE - once through `onDidChangeSelection` and once through
+    // `onDidExpandElement` (an expandable node both expands and gets selected).
+    // While the first call is awaiting `openAt` / `rtl/reparse`, the second was
+    // dropped on the floor: the click did nothing, and because the dropped call
+    // was the one that would have parsed, the parse log stayed empty too. That is
+    // the reported "sometimes expanding produces no children, and the parse log
+    // shows nothing".
+    //
+    // So a second call now WAITS for the first and then runs. It is not merged
+    // into it: the two calls can name different nodes (a fast second click), and
+    // the newest one is the one the user is looking at.
+    let revealInFlight = null;
 
     /**
      * Opens the node's declaration and re-parses its file.
@@ -871,8 +884,21 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
      */
     async function revealAndReparse(node) {
         if (!node || !node.uri) return;
-        if (revealing) return;
-        revealing = true;
+
+        // Wait for the previous run instead of dropping this one.
+        //
+        // One click arrives twice (selection + expand), so the second call used
+        // to be discarded by a plain boolean guard - which is exactly the click
+        // that never parsed and therefore logged nothing. Chaining is bounded:
+        // each run is a single `openAt` + `rtl/reparse`, and the newest click
+        // is the last in the chain, so the tree ends up describing what the user
+        // last touched.
+        while (revealInFlight) {
+            try { await revealInFlight; } catch (e) { /* the other run reports its own errors */ }
+        }
+
+        let done;
+        revealInFlight = new Promise((resolve) => { done = resolve; });
         try {
             // Log the exact target. `uri` is the file the node OPENS: for an
             // instance that is the instantiated module's own source (the
@@ -901,7 +927,8 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
         } catch (err) {
             provider.log('selection reveal/reparse ERROR: ' + (err && err.message));
         } finally {
-            revealing = false;
+            revealInFlight = null;
+            done();
         }
     }
 
