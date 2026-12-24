@@ -340,6 +340,34 @@ class HierarchyProvider {
         // deleted since initialize). Plain expands skip the rescan so the tree
         // does not enumerate the whole workspace on every render.
         this.pendingRescan = false;
+        // ---- re-parse coalescing ------------------------------------------
+        //
+        // One click asks for a parse from up to three places (selection,
+        // expand, TreeItem command) and the redraw at the end of a parse
+        // changes the selection again. Sending `rtl/reparse` for each of those
+        // meant several full document parses per click - the reported "the
+        // same thing is parsed over and over and it never finishes".
+        //
+        // Both collections are keyed by `nodeKey()`, i.e. PER NODE: a click on
+        // another node is never held up by the node that is parsing.
+        //  - `_reparseInFlight`: node -> promise of its running request, so a
+        //    burst of calls for one node becomes one request.
+        //  - `reparsedKeys`: node -> the DOCUMENT VERSION its parse was started
+        //    from, so the mark stops being true as soon as the user edits the
+        //    file (a click after an edit parses again, as it always did). A node
+        //    is forgotten on collapse (re-expanding IS the request to parse
+        //    again) and on an explicit refresh (see invalidateReparse).
+        //
+        // `_reparseChain` orders the requests PER FILE (uri -> the last run for
+        // that file). Two nodes of one file are still two different nodes, so
+        // both are processed - but not at the same time: the server parses the
+        // document AS the instance it was asked about, so overlapping requests
+        // for one file could leave the view showing whichever finished last
+        // instead of the node the user clicked. Different files never wait for
+        // each other.
+        this._reparseInFlight = new Map();
+        this.reparsedKeys = new Map();
+        this._reparseChain = new Map();
         // The server pushes rtl/hierarchyInvalidated when the workspace root
         // becomes known (or files change), so the client no longer needs the
         // "retry after N seconds" / "latch once non-empty" timers that used to
@@ -353,6 +381,10 @@ class HierarchyProvider {
     refresh() {
         this.lastError = null;
         this.pendingRescan = true;
+        // An explicit refresh means "ask the server again", so the nodes that
+        // were already parsed must become parseable again; otherwise clicking
+        // them after a refresh would do nothing (see reparseAndRefresh).
+        this.invalidateReparse();
         this._onDidChangeTreeData.fire(undefined);
         // The root is not in `expandedNodes` (it has no item), so firing it
         // above and the items here covers the whole visible tree exactly once.
@@ -442,35 +474,211 @@ class HierarchyProvider {
      * clicking a hierarchy node updates the instance list even before the
      * client sends a didChange (an already-open, unedited file otherwise keeps
      * the parse result from when it was first opened).
+     *
+     * <p>
+     * <b>Coalesced PER NODE.</b> One user click reaches this method through
+     * several paths - <c>onDidChangeSelection</c>, <c>onDidExpandElement</c> and
+     * the item's <c>command</c> - and the redraw at the end changes the
+     * selection again, which arrives here once more. Every call used to send
+     * its own <c>rtl/reparse</c>, so a single click parsed the same document
+     * three or four times and the view looked like it would never finish.
+     * </p>
+     *
+     * <p>
+     * Two things keep that to one request per node:
+     * </p>
+     * <ul>
+     * <item>a second call for a node that is ALREADY PARSING waits for that
+     *   request instead of starting another;</item>
+     * <item>a call for a node that ALREADY PARSED is a no-op (no request and,
+     *   importantly, no redraw - the redraw is what re-entered here).</item>
+     * </ul>
+     *
+     * <p>
+     * The gate is per node, never global: another node's click is processed
+     * immediately, even while this one is parsing. A node is forgotten on
+     * collapse, so folding it shut and opening it again DOES parse again, and
+     * on an explicit refresh (<see cref="invalidateReparse"/>).
+     * </p>
+     *
+     * <p>
+     * Requests are ordered PER FILE (<c>_reparseChain</c>), not per provider:
+     * two nodes of one file are both processed, but not simultaneously, because
+     * the server parses the document AS the instance it was asked about and
+     * overlapping answers could leave the view describing the wrong one. Nodes
+     * in different files never wait for each other.
+     * </p>
+     *
+     * @param {any} node the hierarchy node the request belongs to
+     * @param {string} uri the file to parse
+     * @param {string[]} [instancePathSegments] instance chain, when the node is
+     *   an instance (the server then applies the parameter overrides)
+     * @param {string} [parentUri] the file the instance chain starts at
      */
-    async reparseAndRefresh(uri, instancePathSegments, parentUri) {
-        try {
-            const client = await this.ensureClient();
-            if (client && uri) {
-                // When the node is an instance, ask the server to parse the
-                // document AS that instance: the parameter overrides written at
-                // the instantiation are then applied, exactly like the editor
-                // (which opens the instance, not the file). The instance path is
-                // relative to the file the instantiation is written in
-                // (parentUri), which is a different file from `uri` (the
-                // instantiated module's source). Without the segments the
-                // server does a plain file parse.
-                const params = { uri };
-                if (Array.isArray(instancePathSegments) && instancePathSegments.length > 0) {
-                    params.instancePathSegments = instancePathSegments;
-                    if (parentUri) params.parentUri = parentUri;
-                }
-                const result = await client.request('rtl/reparse', params);
-                // Fold the blocks that are NOT the one just selected, so a file
-                // with several modules opens with only the relevant one expanded.
-                // The server decides which (it is parse knowledge); this only
-                // performs the fold.
-                await applyFoldRanges(uri, result && result.foldRanges, this.log);
+    async reparseAndRefresh(node, uri, instancePathSegments, parentUri) {
+        // Without a node there is no identity to coalesce on, so behave as
+        // before: parse, redraw.
+        const key = node ? nodeKey(node) : null;
+        // The version the mark is only valid for (see the constructor). -1 when
+        // the file is not open, which is a stable value: an unopened file
+        // cannot have been edited behind our back.
+        const version = this._documentVersion(uri);
+        if (key) {
+            const inFlight = this._reparseInFlight.get(key);
+            if (inFlight) {
+                // Already parsing this exact node: wait for THAT request
+                // rather than queueing a duplicate. The waiting call does not
+                // redraw either - the running one does.
+                this.log('reparse: joined the request already running for ' + key);
+                try { await inFlight; } catch (e) { /* the owner reports */ }
+                return;
             }
-        } catch (e) {
-            this.log('reparse ERROR: ' + (e && e.stack ? e.stack : e));
+            if (this.reparsedKeys.get(key) === version) {
+                // Parsed already, from THIS version of the text, and nothing has
+                // invalidated it since. This is the call the redraw re-entered:
+                // answering it with another parse (and another redraw) is the
+                // loop.
+                this.log('reparse: already parsed ' + key + ' (skipped)');
+                return;
+            }
         }
+
+        const run = (async () => {
+            let parsed = false;
+            try {
+                const client = await this.ensureClient();
+                if (client && uri) {
+                    // When the node is an instance, ask the server to parse the
+                    // document AS that instance: the parameter overrides written
+                    // at the instantiation are then applied, exactly like the
+                    // editor (which opens the instance, not the file). The
+                    // instance path is relative to the file the instantiation is
+                    // written in (parentUri), which is a different file from
+                    // `uri` (the instantiated module's source). Without the
+                    // segments the server does a plain file parse.
+                    const params = { uri };
+                    if (Array.isArray(instancePathSegments) && instancePathSegments.length > 0) {
+                        params.instancePathSegments = instancePathSegments;
+                        if (parentUri) params.parentUri = parentUri;
+                    }
+                    const result = await client.request('rtl/reparse', params);
+                    // Fold the blocks that are NOT the one just selected, so a
+                    // file with several modules opens with only the relevant one
+                    // expanded. The server decides which (it is parse knowledge);
+                    // this only performs the fold.
+                    await applyFoldRanges(uri, result && result.foldRanges, this.log);
+                    parsed = true;
+                }
+            } catch (e) {
+                // Leave the node unmarked: a failed parse must stay retryable,
+                // otherwise it would be stuck with no parse and no way to ask
+                // for one again.
+                this.log('reparse ERROR: ' + (e && e.stack ? e.stack : e));
+            }
+            return parsed;
+        })();
+
+        // Publish the run FIRST, so a call that arrives while it is queued on
+        // the file chain joins it instead of starting a third one.
+        if (key) this._reparseInFlight.set(key, run);
+
+        // One request at a time PER FILE (see the constructor). A node in a
+        // file that is already parsing waits for that file; a node in another
+        // file starts immediately, which is the "other nodes keep being
+        // processed" the coalescing must not cost.
+        const previous = uri ? this._reparseChain.get(uri) : null;
+        const ordered = (async () => {
+            if (previous) {
+                try { await previous; } catch (e) { /* the owner reports */ }
+            }
+            return await run;
+        })();
+        if (uri) this._reparseChain.set(uri, ordered);
+
+        let parsed = false;
+        try {
+            parsed = await ordered;
+        } finally {
+            if (key) this._reparseInFlight.delete(key);
+            // Only the newest run for the file stays in the chain; leaving
+            // settled promises there would grow the map for the session.
+            if (uri && this._reparseChain.get(uri) === ordered) {
+                this._reparseChain.delete(uri);
+            }
+        }
+        // The node is marked ONLY when the server really parsed it, and only
+        // then is the tree redrawn.
+        //
+        // A failure must stay retryable (so it is NOT marked), and it must not
+        // redraw either: the redraw is what re-enters this method through the
+        // selection event, so redrawing on a failure is how "it parses the same
+        // thing forever" would come back - with nothing parsed to show for it.
+        if (!parsed) {
+            this.log('reparse: nothing parsed for ' + (key || uri) + ' (not marked, not redrawn)');
+            return;
+        }
+        if (key) this.reparsedKeys.set(key, version);
         this.refreshTree();
+    }
+
+    /**
+     * The version of the document behind <paramref name="uri"/>, or -1 when it
+     * is not open.
+     *
+     * <p>
+     * Used as the value of a node's "already parsed" mark, so an edit makes the
+     * mark stale by itself: clicking a node whose file the user has since typed
+     * into parses again, exactly as before the coalescing existed. Without the
+     * version, the first click on a node would keep the tree describing the file
+     * as it was at that moment until the node was collapsed.
+     * </p>
+     *
+     * @param {string} [uri]
+     * @returns {number}
+     */
+    _documentVersion(uri) {
+        if (!uri) return -1;
+        try {
+            for (const doc of vscode.workspace.textDocuments || []) {
+                if (doc.uri && doc.uri.toString() === uri) {
+                    return typeof doc.version === 'number' ? doc.version : -1;
+                }
+            }
+        } catch (e) { /* not fatal: treat it as "not open" */ }
+        return -1;
+    }
+
+    /**
+     * Forgets the "already parsed" marks so the next click on those nodes
+     * parses again.
+     *
+     * <p>
+     * Called when the reason to trust an old parse is gone: an explicit refresh
+     * (the user asked for a rescan), and a collapse (see the expand handler -
+     * folding a node shut and opening it again is the user asking for a fresh
+     * parse of that subtree).
+     * </p>
+     *
+     * @param {any} [node] the node to forget, or every node when omitted
+     */
+    invalidateReparse(node) {
+        if (!node) {
+            this.reparsedKeys.clear();
+            return;
+        }
+        const key = nodeKey(node);
+        this.reparsedKeys.delete(key);
+        // ... and the whole subtree below it: collapsing a node closes its
+        // descendants too, so opening it again has to parse them again as well.
+        // A descendant's key is the parent's key plus "." and the child's own
+        // name - `nodeKey` encodes "kind|owner|path" as one string and "." is
+        // not escaped - so the subtree is a prefix match.
+        const below = key + '.';
+        // `keys()`, not the map itself: iterating a Map yields [key, value]
+        // pairs, and those would never match a string prefix.
+        for (const other of Array.from(this.reparsedKeys.keys())) {
+            if (other.startsWith(below)) this.reparsedKeys.delete(other);
+        }
     }
 
     /**
@@ -857,23 +1065,19 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
     // Relying on TreeItem.command alone does not work for expandable nodes:
     // VS Code toggles their expansion on click and does NOT run the command.
     //
-    // Guards against re-entrancy: reparseAndRefresh() ends with refreshTree(),
-    // which can change the selection again and would otherwise bounce between
-    // "open" and "refresh" forever.
+    // Re-entrancy: reparseAndRefresh() ends with refreshTree(), which can change
+    // the selection again and would otherwise bounce between "open" and
+    // "refresh" forever. That is guarded PER NODE inside the provider now (see
+    // reparseAndRefresh): a node that was already parsed is not parsed again,
+    // so the redraw cannot feed itself.
     //
-    // <b>It is NOT a "one click at a time" lock.</b> One user click reaches this
-    // function TWICE - once through `onDidChangeSelection` and once through
-    // `onDidExpandElement` (an expandable node both expands and gets selected).
-    // While the first call is awaiting `openAt` / `rtl/reparse`, the second was
-    // dropped on the floor: the click did nothing, and because the dropped call
-    // was the one that would have parsed, the parse log stayed empty too. That is
-    // the reported "sometimes expanding produces no children, and the parse log
-    // shows nothing".
-    //
-    // So a second call now WAITS for the first and then runs. It is not merged
-    // into it: the two calls can name different nodes (a fast second click), and
-    // the newest one is the one the user is looking at.
-    let revealInFlight = null;
+    // <b>Do not add a "one click at a time" lock here.</b> One user click
+    // reaches this function more than once - through `onDidChangeSelection`,
+    // through `onDidExpandElement` (an expandable node both expands and gets
+    // selected) and through the item's `command` - and a global lock made the
+    // extra calls either wait behind unrelated work or get dropped. The parse
+    // itself is coalesced per node, which is the only place the duplicates
+    // actually cost anything, and it leaves other nodes free to proceed.
 
     /**
      * Opens the node's declaration and re-parses its file.
@@ -881,24 +1085,17 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
      * Shared by the selection and the expand paths so the two cannot drift
      * apart: a click reaches one or the other depending on whether the node has
      * children (see the callers).
+     *
+     * <p>
+     * Called several times for one click, so it must be idempotent: the reveal
+     * is cheap (the editor is already showing that file), and the parse is
+     * skipped by <see cref="HierarchyProvider.reparseAndRefresh"/> for a node
+     * that is already parsing or already parsed.
+     * </p>
      */
     async function revealAndReparse(node) {
         if (!node || !node.uri) return;
 
-        // Wait for the previous run instead of dropping this one.
-        //
-        // One click arrives twice (selection + expand), so the second call used
-        // to be discarded by a plain boolean guard - which is exactly the click
-        // that never parsed and therefore logged nothing. Chaining is bounded:
-        // each run is a single `openAt` + `rtl/reparse`, and the newest click
-        // is the last in the chain, so the tree ends up describing what the user
-        // last touched.
-        while (revealInFlight) {
-            try { await revealInFlight; } catch (e) { /* the other run reports its own errors */ }
-        }
-
-        let done;
-        revealInFlight = new Promise((resolve) => { done = resolve; });
         try {
             // Log the exact target. `uri` is the file the node OPENS: for an
             // instance that is the instantiated module's own source (the
@@ -923,12 +1120,10 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
             provider.setActiveItem(node);
             await openAt(node.uri, line, character, provider.log,
                 saved ? { anchor: saved.anchor, active: saved.active } : null);
-            await provider.reparseAndRefresh(node.uri, node.instancePathSegments, node.parentUri);
+            await provider.reparseAndRefresh(node, node.uri,
+                node.instancePathSegments, node.parentUri);
         } catch (err) {
             provider.log('selection reveal/reparse ERROR: ' + (err && err.message));
-        } finally {
-            revealInFlight = null;
-            done();
         }
     }
 
@@ -963,10 +1158,16 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
     }));
     // ... and forget a collapsed one, so the sets do not grow forever and a
     // redraw does not re-request nodes nobody is looking at.
+    //
+    // A collapse also drops the node's "already parsed" mark. That is what
+    // keeps the coalescing from turning into a cache: folding a node shut and
+    // opening it again is the user asking for that subtree to be re-parsed, and
+    // with the mark still set the expand would be skipped as a duplicate.
     context.subscriptions.push(view.onDidCollapseElement((e) => {
         if (e && e.element) {
             provider.expandedNodes.delete(e.element);
             provider.expandedKeys.delete(nodeKey(e.element));
+            provider.invalidateReparse(e.element);
         }
     }));
     // Remember where the user leaves the caret in the item they are looking at,
@@ -1013,7 +1214,11 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
             const node = item || view.selection[0];
             if (!node || !node.uri) return;
             await openAt(node.uri, node.startLine, node.startCharacter, provider.log);
-            await provider.reparseAndRefresh(node.uri, node.instancePathSegments, node.parentUri);
+            // Same coalesced path as the selection / expand handlers: this
+            // command is a third way into the same node, so it must not become
+            // a third parse.
+            await provider.reparseAndRefresh(node, node.uri,
+                node.instancePathSegments, node.parentUri);
         })
     );
 
@@ -1022,7 +1227,8 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
             const node = item || view.selection[0];
             if (!node || !node.uri) return;
             await openAt(node.uri, node.startLine, node.startCharacter, provider.log);
-            await provider.reparseAndRefresh(node.uri, node.instancePathSegments, node.parentUri);
+            await provider.reparseAndRefresh(node, node.uri,
+                node.instancePathSegments, node.parentUri);
         })
     );
 
