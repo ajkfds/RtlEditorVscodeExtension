@@ -43,6 +43,22 @@ function buildRendererScript(options) {
   let TREE = ${treeJson};
   const TONE_TABLE = ${toneJson};
 
+  // What the user has typed into a field since the last render, keyed by node
+  // id: { value, selectionStart, selectionEnd }. It outranks the server's value
+  // (see renderInput), because an answer produced before the last keystroke must
+  // not roll the field back.
+  const PENDING_INPUT = {};
+
+  // The id of the field that had the focus, so a re-render can put it back:
+  // rebuilding the DOM moves the focus to <body>, and the user's next keystroke
+  // would otherwise go to the keyboard model instead of the box they were in.
+  let FOCUSED_INPUT = null;
+
+  // Monotonic tag for the tree currently on screen. A reply carrying an older
+  // tag describes a state the user has already moved past, so it is dropped
+  // rather than painted over the newer one.
+  let RENDER_SEQ = 0;
+
   // ---- rendering ---------------------------------------------------
   // Pure mapping: node -> DOM. No decision about what a node *means*.
   function renderNode(node) {
@@ -113,9 +129,24 @@ function buildRendererScript(options) {
   //
   // The value is the SERVER's: every keystroke is forwarded as
   // { kind: 'input', nodeId, value } and the server answers with a new tree, so
-  // the box is re-rendered from that. The element is deliberately uncontrolled
-  // between renders (no value assignment while it has the focus) because writing
-  // back the round-tripped text would move the caret to the end on every key.
+  // the box is re-rendered from that.
+  //
+  // <b>But an answer can be STALE.</b> Every keystroke sends a request, and the
+  // answers come back in whatever order the server produced them - so a reply to
+  // the third character can arrive after the fourth was typed. Rendering it
+  // verbatim wrote the older text back, which is the reported "the field jumps
+  // back while I am typing". Two things prevent that:
+  //
+  //  - PENDING_INPUT remembers what the user has typed for a node since the last
+  //    render, together with the caret / selection, and it WINS over the
+  //    server's value. The server is still the authority for everything else
+  //    (rows, labels, enabled state); it just cannot overrule the keys the user
+  //    pressed after it produced that tree.
+  //  - RENDER_SEQ lets a reply that is older than the last rendered tree be
+  //    discarded, so an out-of-order answer cannot roll the whole form back.
+  //
+  // The pending entry is cleared when the server's value AGREES with it: at that
+  // point the round trip has caught up and the field is the server's again.
   //
   // multiLine is the only difference between the two shapes; readOnly keeps
   // the text selectable (a resolved path must be copyable), which is why it is
@@ -136,11 +167,22 @@ function buildRendererScript(options) {
     if (node.multiLine) field.rows = 4;
     field.className = 'input-field';
     if (node.id) field.id = 'input-' + node.id;
-    field.value = node.value == null ? '' : String(node.value);
+
+    const serverValue = node.value == null ? '' : String(node.value);
+    const pending = node.id ? PENDING_INPUT[node.id] : null;
+    // The user's unconfirmed text wins; see the note above renderInput.
+    field.value = pending ? pending.value : serverValue;
+
     if (node.placeholder) field.placeholder = node.placeholder;
     field.readOnly = node.readOnly === true;
     field.disabled = node.enabled === false;
     if (node.tooltip) field.title = node.tooltip;
+
+    // The round trip caught up: the server agrees with what was typed, so the
+    // field is the server's again and the pending entry is no longer needed.
+    if (pending && pending.value === serverValue) {
+      delete PENDING_INPUT[node.id];
+    }
 
     // The keyboard model belongs to the server, so a text field must not let
     // Enter / arrows reach it as navigation keys: typing is not navigating.
@@ -149,8 +191,32 @@ function buildRendererScript(options) {
     // 'input' (not 'change'): the server re-validates on every edit, and 'change'
     // only fires on blur.
     field.addEventListener('input', () => {
+      if (node.id) {
+        PENDING_INPUT[node.id] = {
+          value: field.value,
+          selectionStart: field.selectionStart,
+          selectionEnd: field.selectionEnd,
+        };
+      }
       fire(node, 'input', { value: field.value });
     });
+
+    // Caret / selection are restored AFTER the element is in the document:
+    // a detached input ignores selectionStart, and a textarea's selection can
+    // only be set once it is laid out.
+    if (pending && (pending.selectionStart != null || pending.selectionEnd != null)) {
+      const start = pending.selectionStart;
+      const end = pending.selectionEnd;
+      // Deferred one frame so the browser's own value set has settled.
+      requestAnimationFrame(() => {
+        if (!field.isConnected) return;
+        if (document.activeElement !== field) return;
+        try {
+          field.selectionStart = start == null ? field.value.length : start;
+          field.selectionEnd = end == null ? field.value.length : end;
+        } catch (e) { /* readOnly / unsupported: leave the caret alone */ }
+      });
+    }
 
     row.appendChild(field);
     return row;
@@ -207,10 +273,41 @@ function buildRendererScript(options) {
   }
 
   function render() {
+    // Remember which field the user was in BEFORE the DOM is thrown away: the
+    // rebuild cannot move the focus for us, and losing it means the next
+    // keystroke goes to the keyboard model instead of the box.
+    const active = document.activeElement;
+    if (active && active.classList && active.classList.contains('input-field')
+        && active.id && active.id.indexOf('input-') === 0) {
+      FOCUSED_INPUT = active.id.substring('input-'.length);
+    }
+
     const root = document.getElementById('root');
     while (root.firstChild) root.removeChild(root.firstChild);
     const el = renderNode(TREE);
     if (el) root.appendChild(el);
+
+    // Put the focus back where the user left it. Done here, after the tree is in
+    // the document, so the element can actually take it.
+    if (FOCUSED_INPUT) {
+      const restored = document.getElementById('input-' + FOCUSED_INPUT);
+      if (restored && !restored.disabled) {
+        restored.focus();
+        // The caret was restored from PENDING_INPUT when the field was built;
+        // re-assert it because focus() can move it to the end.
+        const pending = PENDING_INPUT[FOCUSED_INPUT];
+        if (pending) {
+          try {
+            restored.selectionStart = pending.selectionStart == null
+              ? restored.value.length : pending.selectionStart;
+            restored.selectionEnd = pending.selectionEnd == null
+              ? restored.value.length : pending.selectionEnd;
+          } catch (e) { /* readOnly / unsupported */ }
+        }
+      } else {
+        FOCUSED_INPUT = null;
+      }
+    }
   }
 
   // ---- events ------------------------------------------------------
@@ -236,6 +333,18 @@ function buildRendererScript(options) {
   window.addEventListener('message', function (event) {
     const message = event.data;
     if (!message || message.type !== 'render') return;
+
+    // <b>Drop a reply the user has already moved past.</b> Each keystroke sends
+    // a request and the answers are not guaranteed to come back in order, so a
+    // reply tagged older than the tree on screen would paint a state the user
+    // has since left - the reported "the form rolls back while I type".
+    //
+    // The tag is optional: a host that does not send one is treated as always
+    // current, which keeps this a client-side safeguard rather than a new
+    // requirement on the wire.
+    if (typeof message.seq === 'number' && message.seq < RENDER_SEQ) return;
+    if (typeof message.seq === 'number') RENDER_SEQ = message.seq;
+
     TREE = message.tree;
     // A re-render (the Messages pane posts every rebuild) carries its own tone
     // table, because that pane's page was built before any form existed. A host

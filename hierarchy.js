@@ -53,35 +53,25 @@ try {
 // drift apart.
 const GENERATED_COMMAND_PREFIX = 'systemverilogLsp.hierarchy.';
 
-// Catalog entry ids that have a native row. Kept in the same order as the
-// generated package.json rows; the test compares this list with the catalog.
-// The `wrapperSimulation.*` rows are the wrapper's Simulation flyout (stub rows:
-// Run Simulation / Create FileList / Show WaveView / Open Simulation Folder /
-// Terminal on Simulation Folder). They are contributed by the wrapper, so
-// `rtl/hierarchyMenuInvoke` routes them to it; this list only has to register a
-// command id so VS Code does not report "command not found" for the generated
-// menu rows.
-const GENERATED_HIERARCHY_MENU_IDS = [
-    'addBlankFile',
-    'addFolder',
-    'addSystemVerilogInterface',
-    'addSystemVerilogModule',
-    'addVerilogModule',
-    'simulationSetup',
-    'parseAllItems',
-    'deleteNode',
-    'removeFromWorkspace',
-    'openInExplorer',
-    'copyInstancePath',
-    'copyPath',
-    'showProperty',
-    'wrapperSimulation.run',
-    'wrapperSimulation.createFileList',
-    'wrapperSimulation.showWaveView',
-    'wrapperSimulation.openFolder',
-    'wrapperSimulation.terminal',
-    'wrapperForm.settings',
-];
+// <b>The catalog entry ids are FETCHED, not listed here.</b>
+//
+// There used to be a hand-written `GENERATED_HIERARCHY_MENU_IDS` array, kept in
+// step with the C# catalog by a test. That only works while nothing outside the
+// repository adds a row - and the wrapper exists to add rows: a contributed row
+// was written into package.json, so VS Code showed it, but the client had never
+// registered its command and clicking it reported "command not found".
+//
+// So the ids are asked for at run time (`--hierarchy-menu-command-ids`), from
+// the same catalog package.json was generated from. A row added in the wrapper's
+// settings, or in C#, therefore works without touching this file.
+//
+// The fetch is best-effort and MUST NOT block the view: a session that cannot
+// answer yet (the server is still starting) is retried on the first push, and
+// until then the menu still works through the QuickPick fallback ("Show Menu…"),
+// which needs no registered command.
+// Filled by the fetch below; empty until the server answers.
+let generatedMenuIds = [];
+let generatedMenuIdsFetched = false;
 
 // ---- icons -------------------------------------------------------------
 //
@@ -401,6 +391,13 @@ class HierarchyProvider {
      */
     refreshTree() {
         this.lastError = null;
+        // A push means the session answered at least once, which is the signal
+        // the generated-menu-id fetch waits for (it cannot run before the
+        // client exists). Retried here rather than on a timer: a timer would
+        // keep firing for the whole session for something that succeeds once.
+        if (this.onSessionReady) {
+            try { this.onSessionReady(); } catch (e) { /* never break a redraw */ }
+        }
         this._onDidChangeTreeData.fire(undefined);
         // The root is not in `expandedNodes` (it has no item), so firing it
         // above and the items here covers the whole visible tree exactly once.
@@ -1417,16 +1414,50 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
     // implements itself, which is why the two are indistinguishable in the
     // context menu.
     //
-    // The ids are listed in package.json under `contributes.commands`; the
-    // extension registers an implementation for each so VS Code does not report
-    // "command not found". The list is kept in sync by
-    // SystemVerilogLanguageServer.Tests/HierarchyMenuManifestTests.
-    for (const entryId of GENERATED_HIERARCHY_MENU_IDS) {
-        context.subscriptions.push(
-            vscode.commands.registerCommand(GENERATED_COMMAND_PREFIX + entryId,
-                (item) => runNodeMenuEntry(item || view.selection[0], entryId))
-        );
+    // The ids come from the server at run time (see generatedMenuIds).
+    // Registering them lazily is what makes a host's own rows work: the wrapper
+    // can add a row to the catalog, package.json is regenerated from that
+    // catalog, and this side picks the id up without being rebuilt.
+    //
+    // Registration is idempotent (`_registered`), because the fetch is retried
+    // until it succeeds.
+    const registeredMenuIds = new Set();
+
+    async function registerGeneratedMenuCommands() {
+        if (generatedMenuIdsFetched) return;
+        try {
+            const client = await provider.ensureClient();
+            if (!client) return;
+            const result = await client.request('rtl/hierarchyMenuCommandIds', {});
+            const ids = (result && result.ids) || [];
+            if (!Array.isArray(ids) || ids.length === 0) return;
+
+            generatedMenuIds = ids;
+            generatedMenuIdsFetched = true;
+            for (const entryId of ids) {
+                if (registeredMenuIds.has(entryId)) continue;
+                registeredMenuIds.add(entryId);
+                context.subscriptions.push(
+                    vscode.commands.registerCommand(GENERATED_COMMAND_PREFIX + entryId,
+                        (item) => runNodeMenuEntry(item || view.selection[0], entryId))
+                );
+            }
+            provider.log('hierarchy menu: registered ' + ids.length + ' generated command(s)');
+        } catch (e) {
+            // Not fatal: the rows fall back to "Show Menu…" (a QuickPick needs
+            // no registered command), and the next push retries.
+            provider.log('hierarchy menu: command ids not fetched yet ('
+                + (e && e.message ? e.message : e) + ')');
+        }
     }
+
+    // Fire-and-forget: the view must not wait for this. A session that is not
+    // ready yet is retried when the server pushes its first invalidation.
+    void registerGeneratedMenuCommands();
+
+    // The push that means "the session is up and the tree changed" is also the
+    // natural retry point for the id fetch.
+    provider.onSessionReady = () => { void registerGeneratedMenuCommands(); };
 
     return provider;
 }

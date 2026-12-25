@@ -64,6 +64,13 @@ async function showUiForm(deps, options) {
     try {
         const client = await deps.ensureClient();
         const params = { kind: options.kind };
+        // <b>The form's title travels with EVERY entry point.</b> It used to be
+        // forwarded only in the "no node, no document" branch, so a form opened
+        // from a node (a menu row) or from an editor lost the title the server
+        // would have given it - and the panel fell back to a generic
+        // "SystemVerilog". The server decides the title (it owns the form's
+        // identity); the client only carries it.
+        if (options.title) params.title = options.title;
 
         if (options.node) {
             // The server echoed this node description back from the menu
@@ -83,7 +90,6 @@ async function showUiForm(deps, options) {
             if (options.nodeKind) params.nodeKind = options.nodeKind;
             if (options.fsPath) params.fsPath = options.fsPath;
             if (options.relativePath) params.relativePath = options.relativePath;
-            if (options.title) params.title = options.title;
             if (options.arguments) params.arguments = options.arguments;
         } else {
             params.textDocument = { uri: editor.document.uri.toString() };
