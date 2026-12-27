@@ -207,7 +207,21 @@ async function showUiForm(deps, options) {
         if (closeRequested) {
             closeSession();
             panel.dispose();
+            return;
         }
+
+        // <b>The form keeps the keyboard.</b>
+        //
+        // A row of a navigation list (Connection Check) opens a file, and opening
+        // an editor moves the focus into it - so the next arrow key went to the
+        // code instead of the list the user is walking. The row they clicked is
+        // already selected, so putting the focus back on the panel is what makes
+        // "click, look, click the next one" work.
+        //
+        // It is done AFTER the actions, because showing a document is what stole
+        // the focus. A row that closes the panel returns above, so nothing is
+        // focused on a panel that is about to go away.
+        try { panel.reveal(panel.viewColumn, false); } catch (e) { /* panel gone */ }
     });
 }
 
@@ -235,15 +249,27 @@ async function applyTextEdits(uri, edits) {
     if (!ok) throw new Error('the workspace rejected the edit');
 }
 
-/** Opens a document and scrolls to the requested position. */
+/**
+ * Opens a place in the design the way a RTL Hierarchy click does.
+ *
+ * <p>
+ * <b>Not a `showTextDocument` of our own.</b> The hierarchy module already owns
+ * "open this file at this position": it honours the `minimalFileOpen` setting
+ * (one file at a time), restores the caret the user left, and asks the server to
+ * re-parse so the tree and diagnostics match the text. A form click has to do
+ * the same things, so it goes through that command instead of duplicating three
+ * behaviours here - duplicating them is how they would drift.
+ * </p>
+ *
+ * @param {string} uriString the file to open
+ * @param {number} [line] zero-based line
+ * @param {number} [character] zero-based character
+ */
 async function reveal(uriString, line, character) {
     if (!uriString) return;
-    const uri = vscode.Uri.parse(uriString);
-    const document = await vscode.workspace.openTextDocument(uri);
-    const editor = await vscode.window.showTextDocument(document);
-    const position = new vscode.Position(line || 0, character || 0);
-    editor.selection = new vscode.Selection(position, position);
-    editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
+    await vscode.commands.executeCommand(
+        'systemverilogLsp.openAt',
+        { uri: uriString, line: line || 0, character: character || 0 });
 }
 
 /**

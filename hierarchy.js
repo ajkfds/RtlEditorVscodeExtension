@@ -1162,6 +1162,31 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
         })
     );
 
+    // ---- open a place from outside the tree ------------------------------
+    //
+    // A server-described form can point at a POSITION (Connection Check: "this
+    // driver is on line 42 of mid.sv"). Opening it through this command instead
+    // of the form's own `showTextDocument` is what makes a form click behave
+    // exactly like clicking a hierarchy node:
+    //
+    //   * `openAt` honours `minimalFileOpen`, so only one file stays open;
+    //   * it restores / reveals the caret the same way;
+    //   * and the re-parse runs, so the tree and diagnostics agree with the
+    //     text the user is now looking at.
+    //
+    // A second open path in the form would drift from all three.
+    context.subscriptions.push(
+        vscode.commands.registerCommand('systemverilogLsp.openAt',
+            async (target) => {
+                if (!target || !target.uri) return;
+                try {
+                    await openAt(target.uri, target.line, target.character, provider.log);
+                } catch (err) {
+                    provider.log('openAt ERROR: ' + (err && err.stack ? err.stack : err));
+                }
+            })
+    );
+
     // ---- select a node from outside the tree -----------------------------
     //
     // A server-described form can point at a place in the design (Connection

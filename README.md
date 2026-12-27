@@ -167,8 +167,9 @@ gets it without any extra client logic:
 
 The editor's key handling is therefore not "not reproduced": what it did
 imperatively (ask, copy, move on) is what the tab stops and mirrors describe.
-Only `Connection Check` remains desktop-only, because its result is a tree
-window rather than inserted text.
+`Connection Check` is not desktop-only: its result is a **row form**, which VS
+Code renders like any other server-described form (see "Connection Check rows"
+below), so both hosts run it.
 
 `Insert Module Instance` uses `${1:name}` for the instance name and a blank
 `${2}` / `${3}` ... for every port connection: the editor's own snippet writes
@@ -192,8 +193,33 @@ tool list the desktop editor shows, as a QuickPick:
   menu still matches the editor's (which always lists every tool);
 - picking a row runs the corresponding command (`systemverilogLsp.snippet.*`,
   `systemverilogLsp.autoConnect`, or VS Code's own case-transform commands);
-- `Connection Check` is reported as unavailable: it needs the desktop editor's
-  connection tree view, which has no VS Code counterpart.
+- `Connection Check` opens a **navigation list** of the places that drive / read
+  the signal (see "Connection Check rows" below).
+
+#### Connection Check rows
+
+`Connection Check` traces the signal at the caret across the hierarchy and lists
+every driver and receiver. Clicking a row is meant to feel exactly like clicking
+a node in **RTL Hierarchy**, and three things make that true:
+
+- **the file opens through the hierarchy**, not through a second open path here.
+  The row's position is forwarded to the `systemverilogLsp.openAt` command, which
+  is the same `openAt` a node click uses - so `systemverilogLsp.minimalFileOpen`
+  keeps a single editor open, the caret is placed the same way, and the file is
+  re-parsed. A `showTextDocument` of its own would drift from all three.
+- **the instance is selected in the tree**: the row carries the tree's own
+  addressing scheme (base file + instance path chain), which
+  `systemverilogLsp.selectHierarchyNode` resolves and reveals.
+- **the form keeps the keyboard**: opening an editor moves the focus into it, so
+  the panel takes the focus back after the actions run. Walking driver → receiver
+  → driver therefore works without clicking the panel between rows.
+
+The rows are **coloured by the parser**, not by the client: each row goes over
+the wire as a stack of toned runs (the access phrase is a `keyword`, the instance
+path an `identifier`, the `file:line` a `comment`, and the signal keeps the slot
+the parse painted at that access). The client paints the tones it is sent and
+never re-tokenises the text - a second opinion about colour could disagree with
+the editor's own highlighting.
 
 A QuickPick is used because VS Code has no API to place a flyout at the caret.
 
