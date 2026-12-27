@@ -278,6 +278,74 @@ function nodeKey(element) {
     return encodeURIComponent((element.kind || '') + '|' + owner + '|' + path);
 }
 
+// ---- read-only result documents ----------------------------------------
+//
+// A menu row can answer with TEXT instead of an operation: "Simulation Setup
+// (files)" lists the top module, the files the simulator would compile and the
+// include paths. That text IS the row - the user asked for the list - so it has
+// to be shown somewhere readable.
+//
+// Two earlier designs were both wrong, in opposite directions:
+//
+//   * `openTextDocument({ content })` opened an UNTITLED document in the ACTIVE
+//     column, so the row replaced the file the user was working in with a
+//     read-only tab (the reported "my file was replaced" bug);
+//   * logging it to the client's OutputChannel hid it - nobody opens that
+//     channel on purpose, so the row looked like it did nothing at all (the
+//     reported "the file list is not shown any more" bug).
+//
+// So the text gets its own READ-ONLY document through a content provider, shown
+// as a PREVIEW editor BESIDE the working one. Nothing is decided here: the
+// server produced the text, and this only paints it where the user can read it.
+// Preview + beside is what keeps it from becoming a tab that piles up or that
+// hides the file the user came from.
+const RESULT_URI_SCHEME = 'systemverilog-result';
+
+/** uri.path -> text, read back by the content provider. */
+const resultDocuments = new Map();
+let resultDocumentEmitter = null;
+
+/**
+ * Registers the content provider that serves a row's text as a document.
+ *
+ * Idempotent: the provider is process-wide, so a second call is a no-op.
+ */
+function registerResultDocumentProvider(context) {
+    if (resultDocumentEmitter) return;
+    resultDocumentEmitter = new vscode.EventEmitter();
+    context.subscriptions.push(resultDocumentEmitter);
+    context.subscriptions.push(
+        vscode.workspace.registerTextDocumentContentProvider(RESULT_URI_SCHEME, {
+            onDidChange: resultDocumentEmitter.event,
+            provideTextDocumentContent: (uri) => resultDocuments.get(uri.path) || '',
+        })
+    );
+}
+
+/**
+ * Shows a menu row's text in a read-only document beside the working editor.
+ *
+ * @param {string} [title] the row's label, used as the document name
+ * @param {string} text the text to show (may be multi-line)
+ */
+async function showResultText(title, text) {
+    // One document per row label, so invoking the same row again REPLACES the
+    // previous answer instead of opening a second copy of it.
+    const name = String(title || 'result').replace(/[^A-Za-z0-9_.-]+/g, '_');
+    const uri = vscode.Uri.from({ scheme: RESULT_URI_SCHEME, path: '/' + name });
+
+    resultDocuments.set(uri.path, text);
+    if (resultDocumentEmitter) resultDocumentEmitter.fire(uri);
+
+    const doc = await vscode.workspace.openTextDocument(uri);
+    // Preview: the next preview editor replaces it, so repeated invocations do
+    // not pile up tabs. Beside: the working file stays where it was.
+    await vscode.window.showTextDocument(doc, {
+        preview: true,
+        viewColumn: vscode.ViewColumn.Beside,
+    });
+}
+
 class HierarchyProvider {
     /**
      * @param {() => Promise<any>} ensureClient resolves the LSP client
@@ -887,6 +955,11 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
     context.subscriptions.push(view);
     context.subscriptions.push(provider._onDidChangeTreeData);
 
+    // The read-only documents a row's text is shown in (see showResultText).
+    // Registered here because this is the one entry point the extension has for
+    // the hierarchy, so the provider exists exactly when a row can run.
+    registerResultDocumentProvider(context);
+
     // Label colours are drawn through a FileDecoration: VS Code's tree API has no
     // "colour this label" property, but a decoration's `color` is applied to the
     // row's text. The provider answers only for the synthetic URIs minted in
@@ -1323,17 +1396,20 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
             return;
         }
         if (result.text) {
-            // <b>A result is logged, never opened.</b>
+            // <b>The text is the row's answer, so it is SHOWN - but never in the
+            // editor the user is working in.</b>
             //
-            // This used to open an untitled document holding `result.text`, so a
-            // row that answered with a multi-line summary - Simulation Setup,
-            // Parse All Items - replaced the editor the user was working in with
-            // a read-only tab. The text is OUTPUT, so it belongs in the log, next
-            // to the per-parse lines the server writes there.
+            // It goes to a read-only document beside the working file (see
+            // showResultText). Two earlier designs were both wrong: an untitled
+            // document in the active column REPLACED the working file, and
+            // logging it to the OutputChannel HID it (the row then looked like it
+            // did nothing). The list is what the user asked for, so it has to be
+            // readable without either of those costs.
             //
-            // (Parse All Items no longer sends text at all: the server logs its
-            // own summary. This branch still exists for a row that does.)
+            // The log line stays: a row's answer is worth having in the client
+            // log next to the requests that produced it.
             provider.log((result.title ? result.title + ': ' : '') + result.text);
+            await showResultText(result.title, result.text);
         }
     }
 

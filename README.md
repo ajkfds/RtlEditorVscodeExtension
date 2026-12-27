@@ -314,6 +314,25 @@ own with `HierarchyMenuCatalog.Register(...)`. A row also declares which hosts
 offer it (`Entry.Hosts`): editor-only entries such as `Parse All` or
 `Run Simulation` are declared `Hosts.Desktop` and never reach this extension.
 
+#### Where a row's text is shown
+
+A row can answer with text instead of a file-system operation -
+`Simulation Setup (files)` is the one that does. That text is the answer the
+user asked for, so it is **shown**, in a read-only document titled with the
+row's label, opened as a **preview** editor **beside** the one you are working
+in:
+
+- **read-only** - the document comes from a `TextDocumentContentProvider`
+  (`systemverilog-result`), so VS Code offers no editing for it;
+- **beside** - the file you came from stays visible and active;
+- **preview** - invoking the same row again replaces the previous answer
+  instead of piling up tabs.
+
+It is also written to the `SystemVerilog LSP` output channel, next to the
+requests that produced it. Do not "simplify" this by opening an untitled
+document in the active column (that replaces the user's file) or by logging it
+only (that hides the row's whole point).
+
 #### Who performs the file-system work
 
 The server decides **what** to do and **where** (`NavigateNodeMenuAdapter`), and
