@@ -1323,15 +1323,17 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
             return;
         }
         if (result.text) {
-            // The server already formatted the text; show it verbatim. A modal
-            // dialog keeps the multi-line list readable (a notification message
-            // collapses newlines).
-            const doc = await vscode.workspace.openTextDocument({
-                content: result.text,
-                language: 'plaintext',
-            });
-            await vscode.window.showTextDocument(doc, { preview: true });
-            provider.log('node menu: ' + result.title + '\n' + result.text);
+            // <b>A result is logged, never opened.</b>
+            //
+            // This used to open an untitled document holding `result.text`, so a
+            // row that answered with a multi-line summary - Simulation Setup,
+            // Parse All Items - replaced the editor the user was working in with
+            // a read-only tab. The text is OUTPUT, so it belongs in the log, next
+            // to the per-parse lines the server writes there.
+            //
+            // (Parse All Items no longer sends text at all: the server logs its
+            // own summary. This branch still exists for a row that does.)
+            provider.log((result.title ? result.title + ': ' : '') + result.text);
         }
     }
 
