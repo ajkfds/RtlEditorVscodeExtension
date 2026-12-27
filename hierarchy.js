@@ -1175,12 +1175,18 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
     //     text the user is now looking at.
     //
     // A second open path in the form would drift from all three.
+    //
+    // `viewColumn` is forwarded because a form panel sits BESIDE the editor: the
+    // active column is then the panel's, so an unqualified open would replace
+    // the form with the text and collapse the side-by-side layout. The caller
+    // names the column it wants the text in.
     context.subscriptions.push(
         vscode.commands.registerCommand('systemverilogLsp.openAt',
             async (target) => {
                 if (!target || !target.uri) return;
                 try {
-                    await openAt(target.uri, target.line, target.character, provider.log);
+                    await openAt(target.uri, target.line, target.character, provider.log,
+                        undefined, target.viewColumn);
                 } catch (err) {
                     provider.log('openAt ERROR: ' + (err && err.stack ? err.stack : err));
                 }
@@ -1680,8 +1686,20 @@ async function applyFoldRanges(uriString, ranges, log) {
 /**
  * Opens the given file and reveals the given 0-based line/character.
  * Falls back gracefully when the position is unknown.
+ *
+ * @param {number} [viewColumn] the column to open in, or undefined for VS
+ *        Code's default (the ACTIVE column).
+ *
+ *        <p>
+ *        <b>Why this is a parameter.</b> Without it, `showTextDocument` opens in
+ *        the active column - which, when a form panel is open beside the editor,
+ *        IS the form's column. The text then replaced the form, so a
+ *        side-by-side layout collapsed to just the editor after the first row
+ *        click. A caller that wants to stay side-by-side names the column the
+ *        text belongs in.
+ *        </p>
  */
-async function openAt(uriString, line, character, log, savedSelection) {
+async function openAt(uriString, line, character, log, savedSelection, viewColumn) {
     const uri = vscode.Uri.parse(uriString);
     try {
         const doc = await vscode.workspace.openTextDocument(uri);
@@ -1696,7 +1714,12 @@ async function openAt(uriString, line, character, log, savedSelection) {
         //
         // The read still happens before anything is closed, so a document that
         // fails to open leaves the old tabs alone.
-        const editor = await vscode.window.showTextDocument(doc, { preview: false });
+        // The column is passed through when the caller named one; otherwise VS
+        // Code uses the active column, which is the hierarchy's own behaviour
+        // (the tree is in the Explorer, so the active column is the editor).
+        const editor = viewColumn === undefined
+            ? await vscode.window.showTextDocument(doc, { preview: false })
+            : await vscode.window.showTextDocument(doc, { preview: false, viewColumn });
         if (minimalOpenProbe()) {
             await closeOtherEditors(doc.uri.toString(), log);
         }

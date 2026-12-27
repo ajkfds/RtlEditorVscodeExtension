@@ -183,7 +183,9 @@ async function showUiForm(deps, options) {
                 } else if (action.kind === 'showMessage') {
                     showMessage(action.message, action.severity);
                 } else if (action.kind === 'reveal') {
-                    await reveal(action.uri, action.line, action.character);
+                    // The text switches in the EDITOR column, so the panel stays
+                    // where it is and the layout stays side by side.
+                    await reveal(action.uri, action.line, action.character, textColumn(panel));
                 } else if (action.kind === 'selectHierarchyNode') {
                     // Select the node the row points at in the RTL Hierarchy.
                     // The server sends the tree's own addressing scheme (base
@@ -261,15 +263,59 @@ async function applyTextEdits(uri, edits) {
  * behaviours here - duplicating them is how they would drift.
  * </p>
  *
+ * <p>
+ * <b>The column is named, not left to VS Code.</b> The form panel is opened
+ * with <c>ViewColumn.Beside</c>, so the ACTIVE column is the panel's own. An
+ * unqualified open would put the text there and replace the form, collapsing the
+ * side-by-side layout on the first row click. Passing the column the text
+ * belongs in keeps the form on one side and lets the text switch on the other -
+ * which is what walking a list of places wants.
+ * </p>
+ *
  * @param {string} uriString the file to open
  * @param {number} [line] zero-based line
  * @param {number} [character] zero-based character
+ * @param {number} [viewColumn] the column to open the text in
  */
-async function reveal(uriString, line, character) {
+async function reveal(uriString, line, character, viewColumn) {
     if (!uriString) return;
     await vscode.commands.executeCommand(
         'systemverilogLsp.openAt',
-        { uri: uriString, line: line || 0, character: character || 0 });
+        {
+            uri: uriString,
+            line: line || 0,
+            character: character || 0,
+            viewColumn,
+        });
+}
+
+/**
+ * The editor column a form's text belongs in.
+ *
+ * <p>
+ * The panel was opened with <c>ViewColumn.Beside</c>, i.e. it took the column
+ * NEXT TO the editor, so the editor stayed where it was. The text therefore
+ * belongs back in the column the editor occupies, which is the panel's column
+ * minus one when the panel is the last one.
+ * </p>
+ *
+ * <p>
+ * <b>Not `ViewColumn.Beside`.</b> "Beside" means "next to the ACTIVE column",
+ * and the active column is the panel's own after the user clicked a row - so
+ * asking for Beside again would open a THIRD column instead of switching the
+ * text on the side the editor already occupies.
+ * </p>
+ *
+ * @param {any} panel the form panel
+ * @returns {number} a vscode.ViewColumn
+ */
+function textColumn(panel) {
+    const own = panel && typeof panel.viewColumn === 'number'
+        ? panel.viewColumn
+        : vscode.ViewColumn.One;
+    // The editor is on the panel's left when there is one; otherwise there is no
+    // layout to preserve and the panel's own column is fine.
+    return own > vscode.ViewColumn.One ? own - 1 : vscode.ViewColumn.One;
 }
 
 /**

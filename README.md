@@ -207,6 +207,14 @@ a node in **RTL Hierarchy**, and three things make that true:
   is the same `openAt` a node click uses - so `systemverilogLsp.minimalFileOpen`
   keeps a single editor open, the caret is placed the same way, and the file is
   re-parsed. A `showTextDocument` of its own would drift from all three.
+- **the text opens in the EDITOR column, not the panel's.** The form is opened
+  with `ViewColumn.Beside`, so the panel's column is the active one after a click;
+  an unqualified open would put the text there and replace the form, collapsing
+  the side-by-side layout. The column is derived from the panel's own (the editor
+  sits on its left), so clicking rows switches the text on one side while the
+  form stays on the other. Note it is **not** `ViewColumn.Beside` - that means
+  "next to the active column", which after a click is the panel, so it would open
+  a third column.
 - **the instance is selected in the tree**: the row carries the tree's own
   addressing scheme (base file + instance path chain), which
   `systemverilogLsp.selectHierarchyNode` resolves and reveals.
@@ -220,6 +228,11 @@ path an `identifier`, the `file:line` a `comment`, and the signal keeps the slot
 the parse painted at that access). The client paints the tones it is sent and
 never re-tokenises the text - a second opinion about colour could disagree with
 the editor's own highlighting.
+
+A navigation row carries **no decision state** (`UiState.None`). The state is
+derived by comparing "what is written" with "what will be written", which a
+destination cannot answer - and the host dims the decision states (`.state-empty`
+is 50% opacity), which used to wash out the colours above.
 
 A QuickPick is used because VS Code has no API to place a flyout at the caret.
 
