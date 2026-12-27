@@ -1186,7 +1186,7 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
                 if (!target || !target.uri) return;
                 try {
                     await openAt(target.uri, target.line, target.character, provider.log,
-                        undefined, target.viewColumn);
+                        undefined, target.viewColumn, target.length);
                 } catch (err) {
                     provider.log('openAt ERROR: ' + (err && err.stack ? err.stack : err));
                 }
@@ -1699,7 +1699,7 @@ async function applyFoldRanges(uriString, ranges, log) {
  *        text belongs in.
  *        </p>
  */
-async function openAt(uriString, line, character, log, savedSelection, viewColumn) {
+async function openAt(uriString, line, character, log, savedSelection, viewColumn, length) {
     const uri = vscode.Uri.parse(uriString);
     try {
         const doc = await vscode.workspace.openTextDocument(uri);
@@ -1736,11 +1736,32 @@ async function openAt(uriString, line, character, log, savedSelection, viewColum
                 vscode.TextEditorRevealType.InCenterIfOutsideViewport);
         } else if (typeof line === 'number' && line >= 0) {
             const pos = new vscode.Position(line, typeof character === 'number' ? character : 0);
-            const range = new vscode.Range(pos, pos);
-            editor.selection = new vscode.Selection(pos, pos);
+            // <b>A length means "select this word", not "put a caret here".</b>
+            //
+            // A row of a navigation list points at one ACCESS, and a line can
+            // hold several identifiers (`assign net = other;`). Landing a bare
+            // caret in front of one of them leaves the user unable to tell which
+            // was meant - and the next keystroke edits the wrong place. The
+            // length comes from the parser's own reference, so the selection is
+            // exactly the word the trace followed.
+            //
+            // The end is CLAMPED to the line: `new vscode.Position` throws when
+            // the character is past the end of the line, and the form was built
+            // from an earlier parse - the file may have shrunk since. A stale
+            // length must degrade to "caret at the start", never to an error.
+            const start = pos;
+            let end = start;
+            if (typeof length === 'number' && length > 0) {
+                const lineLength = doc.lineAt(line).text.length;
+                const endCharacter = Math.min(start.character + length, lineLength);
+                end = new vscode.Position(line, endCharacter);
+            }
+            const range = new vscode.Range(start, end);
+            editor.selection = new vscode.Selection(start, end);
             editor.revealRange(range, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
         }
-        if (log) log('openAt: opened ' + doc.uri.toString() + ' at ' + line + ':' + character);
+        if (log) log('openAt: opened ' + doc.uri.toString() + ' at ' + line + ':' + character
+            + (length > 0 ? ' (+' + length + ')' : ''));
     } catch (err) {
         vscode.window.showErrorMessage('Could not open ' + uriString + ': ' + err.message);
     }

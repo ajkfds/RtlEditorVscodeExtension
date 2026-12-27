@@ -184,8 +184,10 @@ async function showUiForm(deps, options) {
                     showMessage(action.message, action.severity);
                 } else if (action.kind === 'reveal') {
                     // The text switches in the EDITOR column, so the panel stays
-                    // where it is and the layout stays side by side.
-                    await reveal(action.uri, action.line, action.character, textColumn(panel));
+                    // where it is and the layout stays side by side. `length`
+                    // selects the word the row points at.
+                    await reveal(action.uri, action.line, action.character,
+                        textColumn(panel), action.length);
                 } else if (action.kind === 'selectHierarchyNode') {
                     // Select the node the row points at in the RTL Hierarchy.
                     // The server sends the tree's own addressing scheme (base
@@ -276,8 +278,10 @@ async function applyTextEdits(uri, edits) {
  * @param {number} [line] zero-based line
  * @param {number} [character] zero-based character
  * @param {number} [viewColumn] the column to open the text in
+ * @param {number} [length] characters to SELECT from the position, so the word
+ *        the row points at is highlighted instead of merely scrolled to
  */
-async function reveal(uriString, line, character, viewColumn) {
+async function reveal(uriString, line, character, viewColumn, length) {
     if (!uriString) return;
     await vscode.commands.executeCommand(
         'systemverilogLsp.openAt',
@@ -286,6 +290,7 @@ async function reveal(uriString, line, character, viewColumn) {
             line: line || 0,
             character: character || 0,
             viewColumn,
+            length: length || 0,
         });
 }
 

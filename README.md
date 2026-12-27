@@ -218,6 +218,13 @@ a node in **RTL Hierarchy**, and three things make that true:
 - **the instance is selected in the tree**: the row carries the tree's own
   addressing scheme (base file + instance path chain), which
   `systemverilogLsp.selectHierarchyNode` resolves and reveals.
+- **the access word is SELECTED**, not merely scrolled to. The `reveal` action
+  carries the parser's own reference length, so the identifier the trace
+  followed is highlighted. A line can hold several identifiers
+  (`assign net = other;`), and a bare caret in front of one of them leaves the
+  user unable to tell which was meant - and the next keystroke edits the wrong
+  place. The length is clamped to the line, so a stale length (the file changed
+  since the form was built) degrades to "caret at the start" instead of throwing.
 - **the form keeps the keyboard**: opening an editor moves the focus into it, so
   the panel takes the focus back after the actions run. Walking driver → receiver
   → driver therefore works without clicking the panel between rows.
