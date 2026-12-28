@@ -1331,6 +1331,12 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
                 uri: node.uri,
                 label: node.label,
                 instancePath: node.instancePath,
+                // The tree's own addressing, forwarded verbatim. A row that has
+                // to parse "this instance" (Simulation Setup, Parse All Items)
+                // needs the same coordinates rtl/reparse carries, and the client
+                // must not re-derive them: it does not know what they mean.
+                instancePathSegments: node.instancePathSegments,
+                parentUri: node.parentUri,
                 fsPath: node.fsPath,
             });
         } catch (e) {
@@ -1493,6 +1499,10 @@ function registerHierarchy(context, ensureClient, log, revealLog, minimalFileOpe
                 uri: node.uri,
                 label: node.label,
                 instancePath: node.instancePath,
+                // Same coordinates the menu request carried, so the row runs for
+                // exactly the node the menu was built for (see showNodeMenu).
+                instancePathSegments: node.instancePathSegments,
+                parentUri: node.parentUri,
                 fsPath: node.fsPath,
                 relativePath: node.detail,
                 argument,
