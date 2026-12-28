@@ -238,10 +238,33 @@ the editor's own highlighting.
 
 A navigation row carries **no decision state** (`UiState.None`). The state is
 derived by comparing "what is written" with "what will be written", which a
-destination cannot answer - and the host dims the decision states (`.state-empty`
-is 50% opacity), which used to wash out the colours above.
+destination cannot answer - and a decision state used to dim the row (`.state-empty`
+was 50% opacity), which washed out the colours above. The state classes no longer
+carry a rule at all (see "Form appearance").
 
 A QuickPick is used because VS Code has no API to place a flyout at the caret.
+
+## Form appearance
+
+Every server-described form (auto-connect, `Fill Port Connections`, `Connection
+Check`, the Property form) is painted by `uiRenderer.js`, so these rules hold for
+all of them:
+
+- **the editor's font, not the workbench UI font**: `--vscode-editor-font-family`
+  / `-font-size` / `-font-weight` / `-foreground`. A row shows an identifier the
+  user is comparing with the same identifier in the editor beside it.
+- **de-emphasis is a COLOUR, never `opacity`** (`--vscode-descriptionForeground`).
+  An opacity applies to the whole subtree, so a row carrying one dimmed the
+  parser-toned runs inside it - the reported "the form's items are
+  semi-transparent". `color` is inherited, and a run's own colour (from the tone
+  table) still wins.
+- **`.state-accepted` / `.state-kept` / `.state-rejected` / `.state-empty` carry
+  no rule.** The decision is already in the glyph (C# picks its kind), and a row
+  rule would either dim the row or override the tones inside it. The classes stay
+  as hooks for a host that wants its own treatment.
+- **only a row with a candidate is bold** (`UiStyle.Emphasis`). Bold says "there
+  is something to pick here"; a row with no candidate stays plain, so the bold
+  marks the rows the user can act on rather than every row shouting at once.
 
 ## Auto Connect
 

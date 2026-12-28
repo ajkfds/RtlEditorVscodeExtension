@@ -253,6 +253,7 @@ function buildRendererScript(options) {
     if (node.tooltip && !el.title) el.title = node.tooltip;
     if (node.style === 'muted') el.classList.add('muted');
     if (node.style === 'selected') el.classList.add('selected', 'row');
+    if (node.style === 'emphasis') el.classList.add('emphasis');
     if (node.state) el.classList.add('state-' + node.state);
 
     // A stack can be a clickable row (the server marks it with onClick).
@@ -378,18 +379,31 @@ function buildRendererScript(options) {
  * variables here, so the server never sends colours.
  */
 const RENDERER_CSS = `
+  /*
+   * The form is CODE, so it uses the editor's font and foreground, not the
+   * workbench UI font: a row shows an identifier, and the reader compares it
+   * with the same identifier in the editor next door.
+   */
   body {
-    font-family: var(--vscode-font-family);
-    font-size: var(--vscode-font-size);
-    color: var(--vscode-foreground);
+    font-family: var(--vscode-editor-font-family, var(--vscode-font-family));
+    font-size: var(--vscode-editor-font-size, var(--vscode-font-size));
+    font-weight: var(--vscode-editor-font-weight, normal);
+    color: var(--vscode-editor-foreground, var(--vscode-foreground));
     padding: 8px;
     outline: none;
   }
   .stack { display: flex; flex-direction: column; }
   .stack.horizontal { flex-direction: row; align-items: center; }
   .text { white-space: pre-wrap; }
-  .text.muted { opacity: 0.7; }
+  /*
+   * De-emphasis is a COLOUR, never opacity: an opacity on a row dims the
+   * parser-toned runs inside it too, so a correctly coloured row looked
+   * washed out (the reported "the form's items are semi-transparent").
+   */
+  .text.muted { color: var(--vscode-descriptionForeground); }
   .text.monospace { font-family: var(--vscode-editor-font-family); white-space: nowrap; }
+  /* UiStyle.Emphasis: this row offers something to pick (a candidate). */
+  .emphasis { font-weight: 600; }
   /*
    * 'noWrap' is the server saying "this text is one line". How the host honours
    * it is the host's business (the Messages pane scrolls sideways, see
@@ -405,10 +419,14 @@ const RENDERER_CSS = `
     background: var(--vscode-list-inactiveSelectionBackground);
     box-shadow: inset 2px 0 0 var(--vscode-focusBorder);
   }
-  .state-accepted { color: var(--vscode-charts-green, #89d185); }
-  .state-kept { opacity: 0.6; }
-  .state-rejected { color: var(--vscode-charts-red, #f14c4c); }
-  .state-empty { opacity: 0.5; }
+  /*
+   * `.state-accepted` / `.state-kept` / `.state-rejected` / `.state-empty` carry
+   * NO rule on purpose. The decision is already visible in the glyph (C# picks
+   * its kind: success / error / muted), and styling the row here either dimmed
+   * the whole subtree (opacity, the "the items are semi-transparent" report) or
+   * overrode the parser's tones on the runs inside it. The classes stay as hooks
+   * for a host that wants its own treatment.
+   */
   button {
     font-size: 0.9em;
     line-height: 1.5;
@@ -432,10 +450,11 @@ const RENDERER_CSS = `
    * beside a full-width box would squeeze the box to nothing.
    */
   .input-row { display: flex; flex-direction: column; gap: 2px; }
-  .input-label { font-size: 0.9em; opacity: 0.8; }
+  /* Colour, not opacity: opacity here dimmed the box's own text. */
+  .input-label { font-size: 0.9em; color: var(--vscode-descriptionForeground); }
   .input-field {
-    font-family: var(--vscode-font-family);
-    font-size: var(--vscode-font-size);
+    font-family: var(--vscode-editor-font-family, var(--vscode-font-family));
+    font-size: var(--vscode-editor-font-size, var(--vscode-font-size));
     color: var(--vscode-input-foreground);
     background: var(--vscode-input-background);
     border: 1px solid var(--vscode-input-border, transparent);
