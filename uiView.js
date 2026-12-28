@@ -147,8 +147,29 @@ async function showUiForm(deps, options) {
     };
     panel.onDidDispose(closeSession);
 
-    panel.webview.onDidReceiveMessage(async (message) => {
+    // <b>Events from one form are handled IN ARRIVAL ORDER.</b>
+    //
+    // The webview sends one request per keystroke / click, and `client.request`
+    // is asynchronous: without a queue two answers can come back in the opposite
+    // order, and the tree of the EARLIER event then paints last - the reported
+    // "typing fast makes the form jump back to an older value". The server also
+    // orders its own handling (see HandleUiEvent); this queue keeps the client's
+    // PAINTING in order, which the server cannot do for it.
+    //
+    // A chain rather than a lock: every event runs, in order, and a slow one only
+    // delays the ones behind it (they belong to the same form and the same user
+    // action sequence, so that is what "in order" means here).
+    let eventChain = Promise.resolve();
+    panel.webview.onDidReceiveMessage((message) => {
         if (!message || message.type !== 'uiEvent') return;
+        eventChain = eventChain
+            .then(() => handleUiEvent(message))
+            .catch((e) => {
+                deps.log('ui event chain ERROR: ' + (e && e.stack ? e.stack : e));
+            });
+    });
+
+    async function handleUiEvent(message) {
 
         let result;
         try {
@@ -226,7 +247,7 @@ async function showUiForm(deps, options) {
         // the focus. A row that closes the panel returns above, so nothing is
         // focused on a panel that is about to go away.
         try { panel.reveal(panel.viewColumn, false); } catch (e) { /* panel gone */ }
-    });
+    }
 }
 
 /**

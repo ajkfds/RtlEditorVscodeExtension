@@ -53,6 +53,19 @@ try {
 // drift apart.
 const GENERATED_COMMAND_PREFIX = 'systemverilogLsp.hierarchy.';
 
+/**
+ * How long a batch of `progress` pushes waits before one redraw.
+ *
+ * <p>
+ * A scan or a walk announces every batch of files / levels, and each
+ * announcement makes the client re-fetch the expanded nodes it names. Ten
+ * redraws a second reads as continuous while bounding the requests to ten a
+ * second however large the workspace is. Completion pushes are NOT delayed (see
+ * HierarchyProvider#invalidate): the final state must not wait for a timer.
+ * </p>
+ */
+const INVALIDATION_COALESCE_MS = 100;
+
 // <b>The catalog entry ids are FETCHED, not listed here.</b>
 //
 // There used to be a hand-written `GENERATED_HIERARCHY_MENU_IDS` array, kept in
@@ -398,6 +411,14 @@ class HierarchyProvider {
         // deleted since initialize). Plain expands skip the rescan so the tree
         // does not enumerate the whole workspace on every render.
         this.pendingRescan = false;
+        // Branch tokens whose redraw is waiting for the current 100 ms bucket
+        // (see invalidate). A SET, not one token: two branches can land inside
+        // one bucket and keeping only the last would drop one of them.
+        this.pendingInvalidations = new Set();
+        // True when a coalesced push named no branch at all, so the redraw is
+        // the whole visible tree.
+        this.pendingInvalidationWide = false;
+        this.invalidateTimer = null;
         // NOTE: there is deliberately NO parse bookkeeping here - no "already
         // parsed" marks, no in-flight map, no per-file chain.
         //
@@ -471,6 +492,101 @@ class HierarchyProvider {
         // above and the items here covers the whole visible tree exactly once.
         for (const node of this.expandedNodes) {
             this._onDidChangeTreeData.fire(node);
+        }
+    }
+
+    /**
+     * Applies one `rtl/hierarchyInvalidated` push.
+     *
+     * <p>
+     * <b>A push names a branch now, so the whole tree is not re-fetched.</b> The
+     * server reports the expand token of the node whose children are known
+     * (`expandToken`) and of the node whose child list changed
+     * (`parentExpandToken`). Only the expanded nodes that match are fired, so a
+     * level landing deep in one branch does not re-request every other expanded
+     * node - which is what made a walk of a large design cost a request per push
+     * per expanded node.
+     * </p>
+     *
+     * <p>
+     * <b>Progress pushes are coalesced in 100 ms buckets; completion is not.</b>
+     * A scan or a walk announces every batch, and each announcement used to cost
+     * a redraw. Coalescing bounds that to ten redraws a second. The bucket is a
+     * SET of tokens, not a single pending token: two different branches can land
+     * inside one bucket, and keeping only the last would silently drop one - the
+     * node that was skipped then stays empty until something else happens to
+     * redraw it.
+     * </p>
+     *
+     * <p>
+     * A push with no token at all is the wide case (a scan, a save, a project
+     * change): nothing narrower than "everything" is being said, so the whole
+     * visible tree is redrawn.
+     * </p>
+     *
+     * @param {{reason?: string, expandToken?: string, parentExpandToken?: string, progress?: boolean}} params
+     */
+    invalidate(params) {
+        const progress = params && params.progress === true;
+        const tokens = new Set();
+        if (params && params.expandToken) tokens.add(params.expandToken);
+        if (params && params.parentExpandToken) tokens.add(params.parentExpandToken);
+        const wide = tokens.size === 0;
+
+        if (!progress) {
+            // Completion: flush whatever is pending for this push and redraw
+            // now. Delaying the final state is what made the tree look like it
+            // caught up only after everything had finished.
+            this.pendingInvalidations.clear();
+            if (this.invalidateTimer) {
+                clearTimeout(this.invalidateTimer);
+                this.invalidateTimer = null;
+            }
+            this.applyInvalidation(tokens, wide);
+            return;
+        }
+
+        for (const token of tokens) this.pendingInvalidations.add(token);
+        if (wide) this.pendingInvalidationWide = true;
+
+        if (this.invalidateTimer) return;
+        this.invalidateTimer = setTimeout(() => {
+            this.invalidateTimer = null;
+            const pending = new Set(this.pendingInvalidations);
+            const pendingWide = this.pendingInvalidationWide;
+            this.pendingInvalidations.clear();
+            this.pendingInvalidationWide = false;
+            this.applyInvalidation(pending, pendingWide);
+        }, INVALIDATION_COALESCE_MS);
+    }
+
+    /**
+     * Fires the tree-change events for one coalesced set of branch tokens.
+     *
+     * @param {Set<string>} tokens expand tokens the server named
+     * @param {boolean} wide true when the push named no branch at all
+     */
+    applyInvalidation(tokens, wide) {
+        this.lastError = null;
+        if (this.onSessionReady) {
+            try { this.onSessionReady(); } catch (e) { /* never break a redraw */ }
+        }
+
+        if (wide) {
+            this._onDidChangeTreeData.fire(undefined);
+            for (const node of this.expandedNodes) {
+                this._onDidChangeTreeData.fire(node);
+            }
+            return;
+        }
+
+        // Only the expanded nodes whose token the server named. A node the user
+        // has not expanded has no cached children to refresh, and firing it
+        // would only make VS Code ask for a level nobody is looking at.
+        for (const node of this.expandedNodes) {
+            if (tokens.has(node.expandToken)) {
+                this._onDidChangeTreeData.fire(node);
+            }
         }
     }
 

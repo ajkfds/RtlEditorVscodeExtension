@@ -204,8 +204,42 @@ class MessageViewProvider {
         // A non-file scheme (git:, output:, vscode-remote-diff:, ...) is a view
         // of a file, not the file: it can never match a parsed document id.
         if (uri && !uri.startsWith('file:')) return;
+        if (uri === this.activeUri) return;
         this.activeUri = uri;
         if (this.scope === 'active') this.refresh();
+    }
+
+    /**
+     * A `textDocument/publishDiagnostics` arrived: the file the pane may be
+     * showing has new messages.
+     *
+     * <p>
+     * <b>This is what makes the pane follow a re-parse.</b> The server owns the
+     * diagnostics and publishes them after every parse, so this notification is
+     * the exact moment the list the pane shows can have changed. Nothing else
+     * needs to poll, and the pane must not re-ask the server on a timer: the
+     * request would be a whole `rtl/ui/open` round trip for data the client
+     * already has an event for.
+     * </p>
+     *
+     * <p>
+     * <b>Only the file being shown.</b> A workspace-wide scope is different (the
+     * push for one file cannot say what happened in another), so it still
+     * refreshes - but the "current file" scope, which is the default, ignores
+     * every notification about a different file. That is the "do not scan the
+     * workspace" requirement: a save of an unrelated file must not cost this pane
+     * a request.
+     * </p>
+     *
+     * @param {string} uri the document the diagnostics belong to
+     */
+    onDiagnosticsPublished(uri) {
+        if (!this.view) return;
+        if (this.scope === 'active') {
+            // Not the file being listed: nothing this pane shows changed.
+            if (!this.activeUri || uri !== this.activeUri) return;
+        }
+        this.refresh();
     }
 
     /** Called when a panel/command asks for the view to be revealed. */
@@ -252,6 +286,15 @@ class MessageViewProvider {
             return;
         }
 
+        // <b>Which FILE this refresh is about, remembered with the request.</b>
+        // The answer can arrive after the user switched files, and painting it
+        // would show the previous file's messages under the new file's title -
+        // the reported "switching files briefly shows the old list". The
+        // generation alone does not catch it, because a switch starts a new
+        // refresh whose answer may itself be overtaken.
+        const requestUri = this.activeUri;
+        const requestScope = this.scope;
+
         const generation = ++this.refreshGeneration;
         let opened;
         try {
@@ -268,6 +311,19 @@ class MessageViewProvider {
                     .then(client => client.send('rtl/ui/close', { panelId: opened.panelId }))
                     .catch(() => { /* ignore */ });
             }
+            return;
+        }
+
+        // <b>The answer is about a file the pane is no longer showing.</b> Drop
+        // it and let the newer refresh paint: showing it would put the previous
+        // file's messages on screen under the new file's title.
+        if (requestScope !== this.scope
+            || (requestScope === 'active' && requestUri !== this.activeUri)) {
+            if (opened && opened.panelId) {
+                this.closeSession(opened.panelId);
+            }
+            this.log('messages: dropped a stale answer (asked for '
+                + (requestUri || '(none)') + ', now ' + (this.activeUri || '(none)') + ')');
             return;
         }
 

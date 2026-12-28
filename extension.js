@@ -897,7 +897,9 @@ function wireClient(client, spawnFailed) {
     client.onNotification('rtl/hierarchyInvalidated', (params) => {
         const reason = params && params.reason ? params.reason : '';
         logLine('hierarchy invalidated by server: ' + reason);
-        if (hierarchyProviderRef) hierarchyProviderRef.refreshTree();
+        if (hierarchyProviderRef) {
+            hierarchyProviderRef.invalidate(params || {});
+        }
     });
 
     // The server re-parsed a document, so its COLOUR TABLE changed while the
@@ -960,12 +962,19 @@ function wireClient(client, spawnFailed) {
         });
         const collection = getDiagnosticCollection();
         collection.set(uri, diags);
-        // Mirror the same diagnostics into the Message view (the editor's
-        // MessageView equivalent). The view is a renderer for data the
-        // extension already holds, so no extra server protocol is involved.
-        // The Messages pane no longer mirrors diagnostics: the server owns the
-        // list (`rtl/ui/open` with kind "messages"), so the pane and the editor
-        // marks can never disagree.
+        // <b>The Messages pane follows the re-parse from this event.</b> The
+        // server owns the diagnostic list, and this notification is the exact
+        // moment it changed - so the pane asks again here instead of polling,
+        // and asks only when the file it is showing is the one that changed (see
+        // MessageViewProvider#onDiagnosticsPublished). That is what keeps the
+        // pane current without walking the workspace.
+        if (messageViewProviderRef) {
+            try {
+                messageViewProviderRef.onDiagnosticsPublished(params.uri);
+            } catch (e) {
+                logLine('messages: diagnostics follow failed: ' + (e && e.message));
+            }
+        }
     });
 
     return Promise.race([
