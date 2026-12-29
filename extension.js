@@ -1432,10 +1432,27 @@ function toSymbol(sym) {
 // into the vscode type. The C# side returns empty collections until the real
 // implementation lands, so these are pure plumbing: no logic lives here.
 
+/**
+ * The request's `options`, taken from the editor's own settings.
+ *
+ * These used to be the literals `{ tabSize: 4, insertSpaces: true }`, which is
+ * not what the editor does: `editor.insertSpaces` / `editor.tabSize` decide it,
+ * and a document may override them. Sending a literal meant a user who indents
+ * with spaces got tabs back from every format, so the server's answer could not
+ * be accepted without reformatting the file again by hand.
+ */
+function formattingOptions(doc) {
+    const options = doc && doc.options ? doc.options : {};
+    return {
+        tabSize: typeof options.tabSize === 'number' ? options.tabSize : 4,
+        insertSpaces: options.insertSpaces === true,
+    };
+}
+
 function provideFormatting(doc) {
     return client.request('textDocument/formatting', {
         textDocument: { uri: doc.uri.toString() },
-        options: { tabSize: 4, insertSpaces: true },
+        options: formattingOptions(doc),
     }).then((result) => toTextEdits(result));
 }
 
@@ -1443,7 +1460,7 @@ function provideRangeFormatting(doc, range) {
     return client.request('textDocument/rangeFormatting', {
         textDocument: { uri: doc.uri.toString() },
         range: toLspRange(range),
-        options: { tabSize: 4, insertSpaces: true },
+        options: formattingOptions(doc),
     }).then((result) => toTextEdits(result));
 }
 
