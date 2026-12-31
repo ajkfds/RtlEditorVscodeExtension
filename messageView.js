@@ -58,7 +58,6 @@ class MessageViewProvider {
         this.view = null;
         this.panelId = null;
         this.activeUri = null;
-        this.scope = 'active';
         // Guards against overlapping refreshes: the server rebuilds the whole
         // list, so only the newest answer may paint.
         this.refreshGeneration = 0;
@@ -206,7 +205,7 @@ class MessageViewProvider {
         if (uri && !uri.startsWith('file:')) return;
         if (uri === this.activeUri) return;
         this.activeUri = uri;
-        if (this.scope === 'active') this.refresh();
+        this.refresh();
     }
 
     /**
@@ -223,22 +222,18 @@ class MessageViewProvider {
      * </p>
      *
      * <p>
-     * <b>Only the file being shown.</b> A workspace-wide scope is different (the
-     * push for one file cannot say what happened in another), so it still
-     * refreshes - but the "current file" scope, which is the default, ignores
-     * every notification about a different file. That is the "do not scan the
-     * workspace" requirement: a save of an unrelated file must not cost this pane
-     * a request.
+     * <b>Only the file being shown.</b> The pane lists the active file, so a
+     * notification about any other file cannot change what it shows and costs no
+     * request. That is the "do not scan the workspace" rule: saving an unrelated
+     * file must not rebuild this list.
      * </p>
      *
      * @param {string} uri the document the diagnostics belong to
      */
     onDiagnosticsPublished(uri) {
         if (!this.view) return;
-        if (this.scope === 'active') {
-            // Not the file being listed: nothing this pane shows changed.
-            if (!this.activeUri || uri !== this.activeUri) return;
-        }
+        // Not the file being listed: nothing this pane shows changed.
+        if (!this.activeUri || uri !== this.activeUri) return;
         this.refresh();
     }
 
@@ -261,12 +256,10 @@ class MessageViewProvider {
      * @returns {Promise<any>} the <c>rtl/ui/open</c> result
      */
     async openSession() {
-        this.log('messages: open scope=' + this.scope +
-            ' uri=' + (this.activeUri || '(none)'));
+        this.log('messages: open uri=' + (this.activeUri || '(none)'));
         const client = await this.ensureClient();
         const opened = await client.request('rtl/ui/open', {
             kind: 'messages',
-            scope: this.scope,
             textDocument: this.activeUri ? { uri: this.activeUri } : undefined,
         });
         this.log('messages: open returned tree=' + (opened && opened.tree ? 'yes' : 'no') +
@@ -293,7 +286,6 @@ class MessageViewProvider {
         // generation alone does not catch it, because a switch starts a new
         // refresh whose answer may itself be overtaken.
         const requestUri = this.activeUri;
-        const requestScope = this.scope;
 
         const generation = ++this.refreshGeneration;
         let opened;
@@ -317,8 +309,7 @@ class MessageViewProvider {
         // <b>The answer is about a file the pane is no longer showing.</b> Drop
         // it and let the newer refresh paint: showing it would put the previous
         // file's messages on screen under the new file's title.
-        if (requestScope !== this.scope
-            || (requestScope === 'active' && requestUri !== this.activeUri)) {
+        if (requestUri !== this.activeUri) {
             if (opened && opened.panelId) {
                 this.closeSession(opened.panelId);
             }
@@ -414,13 +405,6 @@ class MessageViewProvider {
             }
         }
 
-        // The controller echoes the current scope in its tree; keep ours in sync
-        // so the next rebuild asks for the same one.
-        const nextScope = findScope(result && result.tree);
-        if (nextScope && nextScope !== this.scope) {
-            this.scope = nextScope;
-        }
-
         if (result && result.tree) {
             this.post(result.tree, result.tones);
         }
@@ -481,25 +465,6 @@ function buildErrorTree(error, message) {
     };
 }
 
-/**
- * Reads the scope the controller is showing out of its tree (the primary scope
- * button). Keeps the extension from having to remember the state.
- */
-function findScope(tree) {
-    if (!tree) return null;
-    if (tree.type === 'stack') {
-        for (const child of tree.children || []) {
-            const found = findScope(child);
-            if (found) return found;
-        }
-        return null;
-    }
-    if (tree.type === 'button' && typeof tree.id === 'string'
-        && tree.id.indexOf('scope:') === 0 && tree.style === 'primary') {
-        return tree.id.substring('scope:'.length);
-    }
-    return null;
-}
 
 /** Opens a document and scrolls to the requested position. */
 async function reveal(uriString, line, character) {

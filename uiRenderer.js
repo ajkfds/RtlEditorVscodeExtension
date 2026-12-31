@@ -420,12 +420,16 @@ const RENDERER_CSS = `
     box-shadow: inset 2px 0 0 var(--vscode-focusBorder);
   }
   /*
-   * `.state-accepted` / `.state-kept` / `.state-rejected` / `.state-empty` carry
+   * The state-accepted / state-kept / state-rejected / state-empty classes carry
    * NO rule on purpose. The decision is already visible in the glyph (C# picks
    * its kind: success / error / muted), and styling the row here either dimmed
    * the whole subtree (opacity, the "the items are semi-transparent" report) or
    * overrode the parser's tones on the runs inside it. The classes stay as hooks
    * for a host that wants its own treatment.
+   *
+   * No backticks above, even around a class name: this comment sits INSIDE a
+   * template literal, so one would close it and break the whole module - which
+   * silently disables every form (uiView.js requires this file).
    */
   button {
     font-size: 0.9em;
