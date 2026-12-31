@@ -58,6 +58,8 @@ class MessageViewProvider {
         this.view = null;
         this.panelId = null;
         this.activeUri = null;
+        // Normalized form of activeUri, used to match a published diagnostic.
+        this.activeKey = null;
         // Guards against overlapping refreshes: the server rebuilds the whole
         // list, so only the newest answer may paint.
         this.refreshGeneration = 0;
@@ -205,6 +207,8 @@ class MessageViewProvider {
         if (uri && !uri.startsWith('file:')) return;
         if (uri === this.activeUri) return;
         this.activeUri = uri;
+        // What a `publishDiagnostics` uri is compared against. See sameFile().
+        this.activeKey = uriKey(uri);
         this.refresh();
     }
 
@@ -233,7 +237,7 @@ class MessageViewProvider {
     onDiagnosticsPublished(uri) {
         if (!this.view) return;
         // Not the file being listed: nothing this pane shows changed.
-        if (!this.activeUri || uri !== this.activeUri) return;
+        if (!this.activeKey || uriKey(uri) !== this.activeKey) return;
         this.refresh();
     }
 
@@ -417,6 +421,79 @@ class MessageViewProvider {
             .then(client => client.send('rtl/ui/close', { panelId }))
             .catch(() => { /* ignore */ });
     }
+}
+
+/**
+ * A file URI reduced to a form two spellings of the same file agree on.
+ *
+ * <p>
+ * <b>Why string comparison was wrong.</b> VS Code reports a Windows file as
+ * <c>file:///d%3A/Document/x.sv</c> - lower-case drive letter, percent-encoded
+ * colon. The server normalizes that to <c>file:///D:/Document/x.sv</c> before
+ * it answers, so comparing the two spellings as strings says "a different
+ * file" and the pane ignores the notification. That is why it followed a
+ * hierarchy click (which refreshes unconditionally) but not an edit.
+ * </p>
+ *
+ * <p>
+ * <b>What is compared.</b> The scheme, the decoded path with <c>\</c> folded to
+ * <c>/</c> and the drive letter upper-cased, and the query when there is one.
+ * The authority is dropped: a <c>file:</c> URI's authority is empty on Windows
+ * and may be <c>localhost</c> elsewhere. Only used for this pane's own matching -
+ * the uri SENT to the server is untouched, so nothing is rewritten on the way
+ * out.
+ * </p>
+ *
+ * @param {string} uriString a file uri, or null
+ * @returns {string} a comparison key, or '' for "no file"
+ */
+function uriKey(uriString) {
+    if (!uriString) return '';
+    // Anything that is not a file uri (git:, output:, untitled:) has no path
+    // here, and its own text is the best identity it has.
+    if (!uriString.startsWith('file:')) return uriString;
+
+    let rest = uriString.substring('file:'.length);
+    // Drop the authority ("//host" / "//").
+    if (rest.startsWith('//')) {
+        const slash = rest.indexOf('/', 2);
+        rest = slash < 0 ? '' : rest.substring(slash);
+    }
+
+    // Separate a query / fragment before decoding, so an encoded '?' in the
+    // path is not mistaken for one.
+    let tail = '';
+    const cut = rest.search(/[?#]/);
+    if (cut >= 0) {
+        tail = rest.substring(cut);
+        rest = rest.substring(0, cut);
+    }
+
+    let path = rest;
+    try {
+        path = decodeURIComponent(rest);
+    } catch (e) {
+        // A malformed escape: keep the raw text rather than throwing on a
+        // notification.
+    }
+    path = path.replace(/\\/g, '/');
+
+    // Dropping the authority leaves a leading '/', so "/d:/x" has to lose it
+    // before the drive letter can be folded. Without this the two spellings of
+    // one Windows file still differ ("/d:" vs "/D:") and the pane ignores the
+    // notification - which is the bug this function exists to prevent.
+    if (path.length >= 4 && path[0] === '/' && /[a-z]/i.test(path[1]) && path[2] === ':') {
+        path = path.substring(1);
+    }
+
+    // `d:/x` -> `D:/x`. The drive letter is case-insensitive; the rest of a
+    // Windows path is too, but the server's own ids keep the case they were
+    // given, so only the letter is folded.
+    if (path.length >= 2 && path[1] === ':' && /[a-z]/i.test(path[0])) {
+        path = path[0].toUpperCase() + path.substring(1);
+    }
+
+    return 'file:///' + path + tail;
 }
 
 /**
