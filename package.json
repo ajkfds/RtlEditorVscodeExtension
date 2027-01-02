@@ -698,6 +698,11 @@
     ],
     "configurationDefaults": {
       "editor.semanticHighlighting.enabled": true,
+      "editor.quickSuggestions": {
+        "other": true,
+        "comments": true,
+        "strings": false
+      },
       "editor.tokenColorCustomizations": {
         "textMateRules": [
           {
